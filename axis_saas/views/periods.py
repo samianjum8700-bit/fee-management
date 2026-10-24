@@ -9,6 +9,7 @@ import json
 import logging
 from datetime import datetime
 
+from django.db import transaction
 from django.shortcuts import render
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -17,7 +18,7 @@ from django_tenants.utils import schema_context
 
 from ..models import (
     DaySchedule, AcademicCalendar, ScheduleLabel,
-    PeriodsTimetable, ClassTimetableAssignment,
+    PeriodsTimetable, ClassTimetableAssignment, SchoolClass,
 )
 from .helpers import get_tenant, require_tenant_type, require_school_feature
 
@@ -457,13 +458,40 @@ def api_add_bunch(request, schema_name):
     # Reject non-list payloads before they reach the loop.
     if not isinstance(days, list):
         return JsonResponse({'error': 'days must be a list'}, status=400)
-
     edit_id = data.get('edit_id')
     if edit_id is not None:
         try:
             edit_id = int(edit_id)
         except (TypeError, ValueError):
             edit_id = None
+    assignment_data = data.get('assignments', [])
+    if not isinstance(assignment_data, list):
+        return JsonResponse({'error': 'assignments must be a list'}, status=400)
+    class_assignments = []
+    seen_class_ids = set()
+    for item in assignment_data:
+        if not isinstance(item, dict):
+            return JsonResponse({'error': 'Invalid class assignment'}, status=400)
+        try:
+            class_id = int(item.get('class_id'))
+        except (TypeError, ValueError):
+            return JsonResponse({'error': 'Invalid class assignment'}, status=400)
+        if class_id in seen_class_ids:
+            return JsonResponse({'error': 'A class was selected more than once'}, status=400)
+        seen_class_ids.add(class_id)
+        class_assignments.append({
+            'class_id': class_id,
+            'replace': item.get('replace') is True,
+        })
+    unassign_data = data.get('unassign_class_ids', [])
+    if not isinstance(unassign_data, list):
+        return JsonResponse({'error': 'unassign_class_ids must be a list'}, status=400)
+    try:
+        unassign_class_ids = {int(class_id) for class_id in unassign_data}
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'Invalid class to unassign'}, status=400)
+    if unassign_class_ids and edit_id is None:
+        return JsonResponse({'error': 'Classes can only be unassigned while editing'}, status=400)
 
     if not title:
         return JsonResponse({'error': 'Title is required'}, status=400)
@@ -675,24 +703,85 @@ def api_add_bunch(request, schema_name):
                 )
             }, status=400)
 
-        if edit_id is not None:
-            try:
-                tt = PeriodsTimetable.objects.get(id=edit_id)
-            except PeriodsTimetable.DoesNotExist:
-                return JsonResponse({'error': 'Timetable not found'}, status=404)
-            tt.title = title[:150]
-            tt.label = _schedule_label
-            tt.break_duration = max(0, break_duration)
-            tt.days = computed_days
-            tt.save()
-        else:
-            tt = PeriodsTimetable.objects.create(
-                title=title[:150],
-                label=_schedule_label,
-                break_duration=max(0, break_duration),
-                days=computed_days,
+        class_ids = [assignment['class_id'] for assignment in class_assignments]
+        affected_class_ids = set(class_ids) | unassign_class_ids
+        class_by_id = {
+            school_class.id: school_class
+            for school_class in SchoolClass.objects.filter(
+                id__in=affected_class_ids, is_active=True,
             )
-        timetables = _load_timetables()
+        }
+        if len(class_by_id) != len(affected_class_ids):
+            return JsonResponse(
+                {'error': 'One or more selected classes are unavailable. Refresh and try again.'},
+                status=400,
+            )
+        if set(class_ids) & unassign_class_ids:
+            return JsonResponse(
+                {'error': 'A class cannot be assigned and unassigned in the same request'},
+                status=400,
+            )
+
+        current_assignments = list(
+            ClassTimetableAssignment.objects
+            .filter(school_class_id__in=affected_class_ids)
+            .select_related('timetable__label')
+        )
+        assignments_by_class = {}
+        for assignment in current_assignments:
+            assignments_by_class.setdefault(assignment.school_class_id, []).append(assignment)
+
+        for selection in class_assignments:
+            if selection['replace']:
+                continue
+            existing_labels = {
+                assignment.timetable.label_id
+                for assignment in assignments_by_class.get(selection['class_id'], [])
+                if assignment.timetable_id != edit_id
+            }
+            if existing_labels and existing_labels != {_schedule_label.id}:
+                return JsonResponse({
+                    'error': (
+                        f"{class_by_id[selection['class_id']]} already has a different "
+                        'schedule group. Choose Replace for that class or leave it unselected.'
+                    )
+                }, status=400)
+
+        with transaction.atomic():
+            if edit_id is not None:
+                try:
+                    tt = PeriodsTimetable.objects.get(id=edit_id)
+                except PeriodsTimetable.DoesNotExist:
+                    return JsonResponse({'error': 'Timetable not found'}, status=404)
+                tt.title = title[:150]
+                tt.label = _schedule_label
+                tt.break_duration = max(0, break_duration)
+                tt.days = computed_days
+                tt.save()
+            else:
+                tt = PeriodsTimetable.objects.create(
+                    title=title[:150],
+                    label=_schedule_label,
+                    break_duration=max(0, break_duration),
+                    days=computed_days,
+                )
+
+            for selection in class_assignments:
+                school_class = class_by_id[selection['class_id']]
+                if selection['replace']:
+                    ClassTimetableAssignment.objects.filter(
+                        school_class=school_class,
+                    ).exclude(timetable=tt).delete()
+                ClassTimetableAssignment.objects.get_or_create(
+                    school_class=school_class,
+                    timetable=tt,
+                )
+            if unassign_class_ids:
+                ClassTimetableAssignment.objects.filter(
+                    school_class_id__in=unassign_class_ids,
+                    timetable=tt,
+                ).delete()
+            timetables = _load_timetables()
 
     # ASSIGN_TEACHERS_HARDENING_V2: after a successful timetable edit,
     # reconcile PeriodTeacherAssignment rows for the classes that use
@@ -700,7 +789,10 @@ def api_add_bunch(request, schema_name):
     # then show up as false conflicts in the busy map.
     try:
         from .assign_teachers import _reconcile_period_teacher_assignments
-        _reconcile_period_teacher_assignments(schema_name, tt.id)
+        _reconcile_period_teacher_assignments(
+            schema_name,
+            None if unassign_class_ids or any(item['replace'] for item in class_assignments) else tt.id,
+        )
     except Exception as _exc:
         logger.warning(
             'ASSIGN_TEACHERS_HARDENING_V2: reconcile after edit failed: %s',

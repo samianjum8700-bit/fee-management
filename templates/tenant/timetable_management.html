@@ -294,12 +294,10 @@
     .workspace-menu-items a, .workspace-menu-items button { display:block; width:100%; padding:.55rem .65rem; color:var(--text); text-align:left; text-decoration:none; border:0; background:none; border-radius:4px; cursor:pointer; }
     .workspace-menu-items a:hover, .workspace-menu-items button:hover { background:var(--surface-alt); }
     .workspace-menu-items .danger { color:#b91c1c; }
-    .workspace-setup { margin:1.5rem 0; }
-    .workspace-setup > summary { padding:1rem; cursor:pointer; font-weight:650; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
-    .workspace-setup[open] > summary { margin-bottom:1rem; }
-    .workspace-overlay { position:fixed; inset:0; z-index:100100; display:none; align-items:center; justify-content:center; padding:1rem; background:rgba(17,24,39,.64); backdrop-filter:blur(3px); }
+    .workspace-overlay { position:fixed; inset:0; z-index:99990; display:none; align-items:center; justify-content:center; padding:1rem; background:rgba(17,24,39,.64); backdrop-filter:blur(3px); }
     .workspace-overlay.active { display:flex; }
     .workspace-dialog { width:min(760px,100%); max-height:92vh; overflow:auto; padding:1.25rem; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:0 24px 70px rgba(0,0,0,.3); }
+    .workspace-dialog.wide { width:min(1120px,100%); }
     .workspace-dialog-head { display:flex; justify-content:space-between; gap:1rem; align-items:flex-start; }
     .workspace-dialog-head h2 { margin:0; font-size:1.3rem; }
     .workspace-dialog-head p { margin:.3rem 0 0; color:var(--muted); font-size:.88rem; }
@@ -319,6 +317,18 @@
     .workspace-wizard-actions button { min-height:38px; padding:.5rem .85rem; border:1px solid var(--border); border-radius:5px; cursor:pointer; }
     .workspace-wizard-actions .primary { color:#fff; background:var(--primary); border-color:var(--primary); }
     .workspace-wizard-actions button:disabled { opacity:.5; cursor:not-allowed; }
+    .workspace-class-list { display:grid; gap:.55rem; max-height:42vh; overflow:auto; }
+    .workspace-class-row { padding:.75rem; border:1px solid var(--border); border-radius:5px; }
+    .workspace-class-row > label { display:flex; align-items:flex-start; gap:.6rem; font-weight:650; }
+    .workspace-class-row small { display:block; margin:.3rem 0 0 1.45rem; color:var(--muted); }
+    .workspace-class-mode { display:block; width:min(360px,calc(100% - 1.45rem)); margin:.55rem 0 0 1.45rem; padding:.45rem; border:1px solid var(--border); border-radius:4px; background:var(--surface-alt); color:var(--text); }
+    .workspace-view-days { display:grid; gap:.65rem; margin:1rem 0; }
+    .workspace-view-day { padding:.75rem; border:1px solid var(--border); border-radius:5px; }
+    .workspace-view-day h3 { margin:0 0 .45rem; font-size:.95rem; }
+    .workspace-view-periods { display:flex; flex-wrap:wrap; gap:.4rem; }
+    .workspace-view-period { padding:.5rem; border:1px solid var(--border); border-radius:4px; font-size:.8rem; }
+    .workspace-view-period.is-break { background:#fff4d6; border-style:dashed; }
+    .workspace-manager-actions { display:flex; justify-content:flex-end; margin-top:1rem; }
     @media (max-width:680px) {
         .workspace-stats { grid-template-columns:1fr; }
         .workspace-slot { grid-template-columns:auto minmax(0,1fr); }
@@ -335,7 +345,11 @@
         <h1 class="page-title">Timetable Workspace</h1>
         <p class="page-desc">Build schedules, assign classes, and manage teacher coverage from one place.</p>
     </div>
-    <button type="button" class="btn-primary btn-lg" id="openTimetableWizard">+ Create New Timetable</button>
+    <div class="workspace-actions">
+        <button type="button" class="btn-secondary btn-lg" data-open-manager="calendar">Manage Academic Calendar</button>
+        <button type="button" class="btn-secondary btn-lg" data-open-manager="holidays">Manage Holidays</button>
+        <button type="button" class="btn-primary btn-lg" id="openTimetableWizard">+ Create New Timetable</button>
+    </div>
 </div>
 
 <section aria-label="Timetable overview">
@@ -349,7 +363,6 @@
         <nav class="workspace-actions" aria-label="Timetable actions">
             <a class="btn-secondary" href="{% url 'timetable_assignments' schema_name=tenant.schema_name %}">Assign to classes</a>
             <a class="btn-secondary" href="{% url 'timetable_assign_teachers' schema_name=tenant.schema_name %}">Assign teachers</a>
-            <a class="btn-secondary" href="#calendarSetup">Calendar setup</a>
         </nav>
     </div>
 
@@ -363,8 +376,8 @@
                     <div class="workspace-item-meta">{{ timetable.label|default:"Unlabelled" }} · {{ timetable.day_count }} day{{ timetable.day_count|pluralize }} · {{ timetable.period_count }} periods</div>
                 </div>
                 <div class="workspace-item-actions">
-                    <a class="btn-secondary btn-sm" href="{% url 'timetable_periods' schema_name=tenant.schema_name %}?highlight={{ timetable.id }}">View</a>
-                    <a class="btn-primary btn-sm" href="{% url 'timetable_periods' schema_name=tenant.schema_name %}?highlight={{ timetable.id }}&amp;edit={{ timetable.id }}">Edit</a>
+                    <button class="btn-secondary btn-sm" type="button" data-view-timetable="{{ timetable.id }}">View</button>
+                    <button class="btn-primary btn-sm" type="button" data-edit-timetable="{{ timetable.id }}">Edit</button>
                     <details class="workspace-menu">
                         <summary aria-label="More actions">⋮</summary>
                         <div class="workspace-menu-items">
@@ -396,7 +409,7 @@
         <p class="text-muted">Set up your academic calendar slots, then create the first timetable.</p>
         <div class="workspace-actions" style="justify-content:center;">
             <button type="button" class="btn-primary" data-open-wizard>Start timetable setup</button>
-            <a class="btn-secondary" href="#calendarSetup">Configure calendar slots</a>
+            <button type="button" class="btn-secondary" data-open-manager="calendar">Manage Academic Calendar</button>
         </div>
     </div>
     {% endif %}
@@ -404,6 +417,7 @@
 
 {{ timetable_dashboard_data|json_script:"timetable-dashboard-data" }}
 {{ slots_by_label_data|json_script:"timetable-slots-data" }}
+{{ class_assignment_options|json_script:"timetable-classes-data" }}
 
 <div class="workspace-overlay" id="timetableWizard" aria-hidden="true">
     <section class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
@@ -414,12 +428,13 @@
         <ol class="workspace-steps" aria-label="Creation steps">
             <li aria-current="step" data-step-indicator="1">1. Details</li>
             <li data-step-indicator="2">2. Days and periods</li>
-            <li data-step-indicator="3">3. Review</li>
+            <li data-step-indicator="3">3. Classes</li>
+            <li data-step-indicator="4">4. Review</li>
         </ol>
         <div data-wizard-step="1">
             <div class="workspace-field"><label for="wizardTitleInput">Timetable name</label><input id="wizardTitleInput" maxlength="150" required placeholder="e.g. Senior Morning Schedule"></div>
-            <div class="workspace-field"><label for="wizardLabel">Schedule group</label><select id="wizardLabel" required><option value="">Choose a group</option>{% for label in schedule_labels %}<option value="{{ label.name|escape }}">{{ label.name }}</option>{% endfor %}</select></div>
-            {% if not schedule_labels %}<p class="text-muted">Create a schedule group in <a href="#calendarSetup">Calendar setup</a> first.</p>{% endif %}
+                <div class="workspace-field"><label for="wizardLabel">Schedule group</label><select id="wizardLabel" required><option value="">Choose a group</option>{% for label in schedule_labels %}<option value="{{ label.name|escape }}">{{ label.name }}</option>{% endfor %}</select></div>
+                {% if not schedule_labels %}<p class="text-muted">Create a schedule group in Academic Calendar management first.</p><button type="button" class="btn-secondary" data-open-manager="calendar">Manage Academic Calendar</button>{% endif %}
         </div>
         <div data-wizard-step="2" hidden>
             <div class="workspace-field"><label for="wizardBreakDuration">Break duration (minutes)</label><input id="wizardBreakDuration" type="number" min="0" max="240" value="15"></div>
@@ -427,6 +442,11 @@
             <div class="workspace-slot-list" id="wizardSlotList"></div>
         </div>
         <div data-wizard-step="3" hidden>
+            <h3 style="margin:.2rem 0 .5rem;">Assign classes</h3>
+            <p class="text-muted">Existing timetables are shown for each class. Choose whether to keep compatible schedules or replace all current assignments.</p>
+            <div id="wizardClassList" class="workspace-class-list"></div>
+        </div>
+        <div data-wizard-step="4" hidden>
             <h3 style="margin:.2rem 0 .75rem;">Review timetable</h3>
             <div id="wizardReview"></div>
         </div>
@@ -442,9 +462,9 @@
     </section>
 </div>
 
-<details class="workspace-setup" id="calendarSetup">
-    <summary>Academic calendar, slots, and holidays</summary>
-    <div>
+<div class="workspace-overlay" id="calendarManager" aria-hidden="true">
+    <section class="workspace-dialog wide" role="dialog" aria-modal="true" aria-labelledby="calendarManagerTitle">
+        <div class="workspace-dialog-head"><div><h2 id="calendarManagerTitle">Manage Academic Calendar</h2><p>Configure schedule groups, working days, and period slots.</p></div><button type="button" class="workspace-close" data-close-manager aria-label="Close">×</button></div>
 <!-- ====== ACADEMIC CALENDAR ====== -->
 <div class="card">
     <div class="card-header">
@@ -530,6 +550,13 @@
     </div>
 </div>
 
+        <div class="workspace-manager-actions"><button type="button" class="btn-secondary" data-close-manager>Close</button></div>
+    </section>
+</div>
+
+<div class="workspace-overlay" id="holidayManager" aria-hidden="true">
+    <section class="workspace-dialog wide" role="dialog" aria-modal="true" aria-labelledby="holidayManagerTitle">
+        <div class="workspace-dialog-head"><div><h2 id="holidayManagerTitle">Manage Holidays</h2><p>Manage weekly closures, annual holidays, and vacation periods.</p></div><button type="button" class="workspace-close" data-close-manager aria-label="Close">×</button></div>
 <!-- ====== WEEKLY HOLIDAYS ====== -->
 <div class="card">
     <div class="card-header">
@@ -674,8 +701,19 @@
     {% endif %}
 </div>
 
-    </div>
-</details>
+        <div class="workspace-manager-actions"><button type="button" class="btn-secondary" data-close-manager>Close</button></div>
+    </section>
+</div>
+
+<div class="workspace-overlay" id="timetableViewOverlay" aria-hidden="true">
+    <section class="workspace-dialog wide" role="dialog" aria-modal="true" aria-labelledby="timetableViewTitle">
+        <div class="workspace-dialog-head"><div><h2 id="timetableViewTitle">Timetable</h2><p id="timetableViewMeta"></p></div><button type="button" class="workspace-close" data-close-view aria-label="Close">×</button></div>
+        <div id="timetableViewSummary"></div>
+        <div class="workspace-actions"><button type="button" class="btn-secondary" id="editFromView">Edit Timetable</button><button type="button" class="btn-primary" id="showPeriodsTimetable">View Periods Timetable</button></div>
+        <div class="workspace-view-days" id="timetableReadOnlyPeriods" hidden></div>
+        <div class="workspace-manager-actions"><button type="button" class="btn-secondary" data-close-view>Close</button></div>
+    </section>
+</div>
 
 <!-- ===== SLOT MODAL ===== -->
 <div id="slotModal" class="slot-modal-overlay">
@@ -733,23 +771,22 @@
 
     const overlay = document.getElementById('timetableWizard');
     if (!overlay) return;
+    const viewOverlay = document.getElementById('timetableViewOverlay');
     const slotsByLabel = JSON.parse(document.getElementById('timetable-slots-data').textContent || '{}');
     const timetables = JSON.parse(document.getElementById('timetable-dashboard-data').textContent || '[]');
+    const classes = JSON.parse(document.getElementById('timetable-classes-data').textContent || '[]');
     const titleInput = document.getElementById('wizardTitleInput');
     const labelSelect = document.getElementById('wizardLabel');
     const slotList = document.getElementById('wizardSlotList');
+    const classList = document.getElementById('wizardClassList');
     const errorBox = document.getElementById('wizardError');
     const backButton = overlay.querySelector('[data-wizard-back]');
     const nextButton = overlay.querySelector('[data-wizard-next]');
     const saveButton = overlay.querySelector('[data-wizard-save]');
-    const usedSlots = new Set();
     let currentStep = 1;
-
-    timetables.forEach(function (timetable) {
-        (timetable.days || []).forEach(function (day) {
-            usedSlots.add([timetable.label, day.day_of_week, day.start, day.end].join('|'));
-        });
-    });
+    let editingTimetable = null;
+    let classModes = new Map();
+    let calendarChanged = false;
 
     function csrfToken() {
         const token = document.cookie.split('; ').find(function (item) {
@@ -775,28 +812,81 @@
         const label = labelSelect.value;
         const slots = slotsByLabel[label] || [];
         if (!slots.length) {
-            slotList.innerHTML = '<p class="text-muted">No calendar slots exist for this group. Add slots in Calendar setup first.</p>';
+            slotList.innerHTML = '<p class="text-muted">No calendar slots exist for this group. Use Manage Academic Calendar to add slots.</p>';
             return;
         }
         slots.forEach(function (slot) {
             const key = [label, slot.day, slot.start, slot.end].join('|');
-            const alreadyUsed = usedSlots.has(key);
+            const alreadyUsed = timetables.some(function (timetable) {
+                return timetable.id !== (editingTimetable && editingTimetable.id) && timetable.label === label &&
+                    (timetable.days || []).some(function (day) {
+                        return [timetable.label, day.day_of_week, day.start, day.end].join('|') === key;
+                    });
+            });
+            const ownDay = editingTimetable && (editingTimetable.days || []).find(function (day) {
+                return [editingTimetable.label, day.day_of_week, day.start, day.end].join('|') === key;
+            });
             const row = document.createElement('label');
             row.className = 'workspace-slot';
             const options = ['<option value="">No break</option>'];
             for (let period = 1; period < Number(slot.periods); period += 1) {
                 options.push('<option value="' + period + '">After period ' + period + '</option>');
             }
-            row.innerHTML = '<input type="checkbox" data-wizard-slot data-day="' + Number(slot.day) + '" data-day-label="' + escapeHtml(slot.day_label) + '" data-start="' + escapeHtml(slot.start) + '" data-end="' + escapeHtml(slot.end) + '" data-periods="' + Number(slot.periods) + '"' + (alreadyUsed ? ' disabled' : '') + '>' +
+            row.innerHTML = '<input type="checkbox" data-wizard-slot data-day="' + Number(slot.day) + '" data-day-label="' + escapeHtml(slot.day_label) + '" data-start="' + escapeHtml(slot.start) + '" data-end="' + escapeHtml(slot.end) + '" data-periods="' + Number(slot.periods) + '"' + (ownDay ? ' checked' : '') + (alreadyUsed ? ' disabled' : '') + '>' +
                 '<span><strong>' + escapeHtml(slot.day_label) + (alreadyUsed ? ' · Already used' : '') + '</strong><small>' + escapeHtml(slot.start) + '–' + escapeHtml(slot.end) + ' · ' + Number(slot.periods) + ' periods</small></span>' +
                 '<select aria-label="Break position for ' + escapeHtml(slot.day_label) + '"' + (alreadyUsed ? ' disabled' : '') + '>' + options.join('') + '</select>';
             const checkbox = row.querySelector('[data-wizard-slot]');
             const breakSelect = row.querySelector('select');
-            breakSelect.disabled = true;
+            breakSelect.disabled = !checkbox.checked;
+            if (ownDay && ownDay.break_after) breakSelect.value = String(ownDay.break_after);
             checkbox.addEventListener('change', function () {
                 breakSelect.disabled = !checkbox.checked;
             });
             slotList.appendChild(row);
+        });
+    }
+
+    function renderClassAssignments() {
+        classList.innerHTML = '';
+        if (!classes.length) {
+            classList.innerHTML = '<p class="text-muted">No active classes are available to assign.</p>';
+            return;
+        }
+        classes.forEach(function (schoolClass) {
+            const assigned = schoolClass.assignments || [];
+            const labels = Array.from(new Set(assigned.map(function (item) { return item.label; })));
+            const canAdd = !labels.length || labels.every(function (item) { return item === labelSelect.value; });
+            const assignedHere = Boolean(editingTimetable && assigned.some(function (item) { return item.id === editingTimetable.id; }));
+            const checked = classModes.has(schoolClass.id)
+                ? classModes.get(schoolClass.id) !== 'remove'
+                : assignedHere;
+            if (assignedHere && !classModes.has(schoolClass.id)) classModes.set(schoolClass.id, 'add');
+            const selectedMode = classModes.get(schoolClass.id) || (canAdd ? 'add' : '');
+            const current = assigned.length
+                ? assigned.map(function (item) { return escapeHtml(item.title) + ' (' + escapeHtml(item.label || 'No group') + ')'; }).join(', ')
+                : 'No timetable assigned';
+            const row = document.createElement('div');
+            row.className = 'workspace-class-row';
+            row.innerHTML = '<label><input type="checkbox" data-class-choice="' + Number(schoolClass.id) + '"' + (checked ? ' checked' : '') + '><span>' + escapeHtml(schoolClass.display_name) + '</span></label>' +
+                '<small>Current: ' + current + '</small>' +
+                (assigned.length ? '<select class="workspace-class-mode" data-class-mode="' + Number(schoolClass.id) + '">' + (canAdd ? '' : '<option value="">Choose assignment action</option>') + '<option value="add"' + (selectedMode === 'add' ? ' selected' : '') + (canAdd ? '' : ' disabled') + '>Add and keep current assignments</option><option value="replace"' + (selectedMode === 'replace' ? ' selected' : '') + '>Replace all current assignments</option></select>' : '<small data-class-mode="' + Number(schoolClass.id) + '">The new timetable will be assigned to this class.</small>');
+            const checkbox = row.querySelector('[data-class-choice]');
+            const mode = row.querySelector('select[data-class-mode]');
+            checkbox.addEventListener('change', function () {
+                if (checkbox.checked && mode && !mode.value) {
+                    checkbox.checked = false;
+                    errorBox.textContent = 'Choose Replace for a class with a different schedule group.';
+                    return;
+                }
+                errorBox.textContent = '';
+                if (checkbox.checked) classModes.set(schoolClass.id, mode ? mode.value : 'add');
+                else if (assignedHere) classModes.set(schoolClass.id, 'remove');
+                else classModes.delete(schoolClass.id);
+            });
+            if (mode) mode.addEventListener('change', function () {
+                if (checkbox.checked) classModes.set(schoolClass.id, mode.value);
+            });
+            classList.appendChild(row);
         });
     }
 
@@ -810,16 +900,29 @@
             else indicator.removeAttribute('aria-current');
         });
         backButton.disabled = step === 1;
-        nextButton.hidden = step === 3;
-        saveButton.hidden = step !== 3;
+        nextButton.hidden = step === 4;
+        saveButton.hidden = step !== 4;
         errorBox.textContent = '';
     }
 
-    function openWizard() {
-        titleInput.value = '';
-        labelSelect.value = '';
-        document.getElementById('wizardBreakDuration').value = '15';
+    function openWizard(timetableId) {
+        editingTimetable = timetables.find(function (timetable) { return timetable.id === Number(timetableId); }) || null;
+        classModes = new Map();
+        if (editingTimetable) {
+            classes.forEach(function (schoolClass) {
+                if ((schoolClass.assignments || []).some(function (item) { return item.id === editingTimetable.id; })) {
+                    classModes.set(schoolClass.id, 'add');
+                }
+            });
+        }
+        titleInput.value = editingTimetable ? editingTimetable.title : '';
+        labelSelect.value = editingTimetable ? editingTimetable.label : '';
+        labelSelect.disabled = Boolean(editingTimetable);
+        document.getElementById('wizardBreakDuration').value = editingTimetable ? editingTimetable.break_duration || 0 : 15;
+        document.getElementById('wizardTitle').textContent = editingTimetable ? 'Edit timetable' : 'Create timetable';
+        saveButton.textContent = editingTimetable ? 'Save changes' : 'Save timetable';
         slotList.innerHTML = '';
+        renderClassAssignments();
         setStep(1);
         overlay.classList.add('active');
         overlay.setAttribute('aria-hidden', 'false');
@@ -833,6 +936,52 @@
         document.body.style.overflow = '';
     }
 
+    function closeManager(manager) {
+        manager.classList.remove('active');
+        manager.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
+        if (manager.id === 'calendarManager' && calendarChanged) window.location.reload();
+    }
+
+    function closeView() {
+        viewOverlay.classList.remove('active');
+        viewOverlay.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
+    }
+
+    function openManager(type) {
+        if (overlay.classList.contains('active')) closeWizard();
+        const manager = document.getElementById(type === 'holidays' ? 'holidayManager' : 'calendarManager');
+        manager.classList.add('active');
+        manager.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function openTimetableView(timetableId) {
+        const timetable = timetables.find(function (item) { return item.id === Number(timetableId); });
+        if (!timetable) return;
+        document.getElementById('timetableViewTitle').textContent = timetable.title;
+        document.getElementById('timetableViewMeta').textContent = timetable.label + ' · ' + (timetable.days || []).length + ' days · ' + timetable.assigned_class_count + ' assigned classes';
+        document.getElementById('timetableViewSummary').innerHTML = '<h3>Assigned classes</h3><p>' +
+            escapeHtml(classes.filter(function (schoolClass) {
+                return (schoolClass.assignments || []).some(function (assignment) { return assignment.id === timetable.id; });
+            }).map(function (schoolClass) { return schoolClass.display_name; }).join(', ') || 'No classes assigned') + '</p>';
+        const periodList = document.getElementById('timetableReadOnlyPeriods');
+        periodList.hidden = true;
+        periodList.innerHTML = (timetable.days || []).map(function (day) {
+            return '<section class="workspace-view-day"><h3>' + escapeHtml(day.day_label) + ' · ' + escapeHtml(day.start) + '–' + escapeHtml(day.end) + '</h3><div class="workspace-view-periods">' +
+                (day.periods || []).map(function (period) {
+                    const isBreak = Boolean(period.is_break);
+                    const label = isBreak ? 'Break' : 'Period ' + period.order;
+                    return '<div class="workspace-view-period' + (isBreak ? ' is-break' : '') + '"><strong>' + label + '</strong><br>' + escapeHtml(period.start) + '–' + escapeHtml(period.end) + '</div>';
+                }).join('') + '</div></section>';
+        }).join('') || '<p class="text-muted">No periods are configured.</p>';
+        viewOverlay.dataset.timetableId = String(timetable.id);
+        viewOverlay.classList.add('active');
+        viewOverlay.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+    }
+
     function makeReview() {
         const selected = selectedSlots();
         const summary = selected.map(function (checkbox) {
@@ -842,15 +991,78 @@
                 Number(checkbox.dataset.periods) + ' periods' +
                 (breakAfter ? ', break after period ' + Number(breakAfter) : ', no break') + '</li>';
         }).join('');
+        const selectedClasses = classes.filter(function (schoolClass) {
+            return classModes.has(schoolClass.id) && classModes.get(schoolClass.id) !== 'remove';
+        }).map(function (schoolClass) {
+            const action = classModes.get(schoolClass.id) === 'replace'
+                ? 'replace current assignments'
+                : 'keep current assignments';
+            return '<li>' + escapeHtml(schoolClass.display_name) + ' · ' + action + '</li>';
+        }).join('');
+        const unassignedClasses = editingTimetable ? classes.filter(function (schoolClass) {
+            return (schoolClass.assignments || []).some(function (assignment) { return assignment.id === editingTimetable.id; }) && classModes.get(schoolClass.id) === 'remove';
+        }).map(function (schoolClass) { return '<li>Remove ' + escapeHtml(editingTimetable.title) + ' from ' + escapeHtml(schoolClass.display_name) + '</li>'; }).join('') : '';
         document.getElementById('wizardReview').innerHTML =
             '<p><strong>' + escapeHtml(titleInput.value.trim()) + '</strong> · ' + escapeHtml(labelSelect.value) + '</p>' +
             '<p>Break duration: ' + Number(document.getElementById('wizardBreakDuration').value || 0) + ' minutes</p>' +
-            '<ul>' + summary + '</ul>';
+            '<h4>Days and periods</h4><ul>' + summary + '</ul>' +
+            '<h4>Classes</h4><ul>' + (selectedClasses || '<li>No classes selected</li>') + unassignedClasses + '</ul>';
     }
 
     document.querySelectorAll('#openTimetableWizard, [data-open-wizard]').forEach(function (button) {
-        button.addEventListener('click', openWizard);
+        button.addEventListener('click', function () { openWizard(); });
     });
+    document.querySelectorAll('[data-edit-timetable]').forEach(function (button) {
+        button.addEventListener('click', function () { openWizard(button.dataset.editTimetable); });
+    });
+    document.querySelectorAll('[data-view-timetable]').forEach(function (button) {
+        button.addEventListener('click', function () { openTimetableView(button.dataset.viewTimetable); });
+    });
+    document.querySelectorAll('[data-open-manager]').forEach(function (button) {
+        button.addEventListener('click', function () { openManager(button.dataset.openManager); });
+    });
+    document.querySelectorAll('[data-close-manager]').forEach(function (button) {
+        button.addEventListener('click', function () { closeManager(button.closest('.workspace-overlay')); });
+    });
+    document.querySelectorAll('[data-close-view]').forEach(function (button) {
+        button.addEventListener('click', closeView);
+    });
+    document.querySelectorAll('.workspace-overlay').forEach(function (manager) {
+        manager.addEventListener('click', function (event) {
+            if (event.target !== manager) return;
+            if (manager === overlay) closeWizard();
+            else if (manager === viewOverlay) closeView();
+            else closeManager(manager);
+        });
+    });
+    document.getElementById('showPeriodsTimetable').addEventListener('click', function () {
+        const periodList = document.getElementById('timetableReadOnlyPeriods');
+        periodList.hidden = !periodList.hidden;
+        this.textContent = periodList.hidden ? 'View Periods Timetable' : 'Hide Periods Timetable';
+    });
+    document.getElementById('editFromView').addEventListener('click', function () {
+        const timetableId = viewOverlay.dataset.timetableId;
+        closeView();
+        openWizard(timetableId);
+    });
+    const calendarBody = document.getElementById('dayScheduleBody');
+    if (calendarBody) {
+        new MutationObserver(function () { calendarChanged = true; }).observe(calendarBody, {
+            childList: true, subtree: true, characterData: true,
+        });
+    }
+    const labelRows = document.getElementById('labelsListBody');
+    if (labelRows) {
+        let labelListReady = false;
+        document.addEventListener('DOMContentLoaded', function () {
+            window.setTimeout(function () { labelListReady = true; }, 0);
+        }, {once: true});
+        new MutationObserver(function () {
+            if (labelListReady) calendarChanged = true;
+        }).observe(labelRows, {
+            childList: true, subtree: true, characterData: true,
+        });
+    }
     overlay.querySelectorAll('[data-close-wizard]').forEach(function (button) {
         button.addEventListener('click', closeWizard);
     });
@@ -858,7 +1070,14 @@
         if (event.target === overlay) closeWizard();
     });
     document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && overlay.classList.contains('active')) closeWizard();
+        if (event.key === 'Escape') {
+            if (document.querySelector('.slot-modal-overlay.active, .custom-modal-overlay.active')) return;
+            if (overlay.classList.contains('active')) closeWizard();
+            document.querySelectorAll('.workspace-overlay.active').forEach(function (manager) {
+                if (manager.id !== 'timetableWizard') closeManager(manager);
+            });
+            if (viewOverlay.classList.contains('active')) closeView();
+        }
     });
     labelSelect.addEventListener('change', renderSlots);
     backButton.addEventListener('click', function () { setStep(Math.max(1, currentStep - 1)); });
@@ -871,9 +1090,18 @@
                 errorBox.textContent = 'Choose at least one available day to continue.';
                 return;
             }
+            renderClassAssignments();
+        } else if (currentStep === 3) {
+            if (Array.from(classList.querySelectorAll('[data-class-choice]:checked')).some(function (checkbox) {
+                const mode = classList.querySelector('[data-class-mode="' + checkbox.dataset.classChoice + '"]');
+                return mode && !mode.value;
+            })) {
+                errorBox.textContent = 'Choose an assignment action for each selected class.';
+                return;
+            }
             makeReview();
         }
-        setStep(Math.min(3, currentStep + 1));
+        setStep(Math.min(4, currentStep + 1));
     });
 
     saveButton.addEventListener('click', async function () {
@@ -882,6 +1110,14 @@
             title: titleInput.value.trim(),
             label: labelSelect.value,
             break_duration: Number(document.getElementById('wizardBreakDuration').value || 0),
+            assignments: classes.filter(function (schoolClass) {
+                return classModes.has(schoolClass.id) && classModes.get(schoolClass.id) !== 'remove';
+            }).map(function (schoolClass) {
+                return {class_id: schoolClass.id, replace: classModes.get(schoolClass.id) === 'replace'};
+            }),
+            unassign_class_ids: editingTimetable ? classes.filter(function (schoolClass) {
+                return (schoolClass.assignments || []).some(function (assignment) { return assignment.id === editingTimetable.id; }) && classModes.get(schoolClass.id) === 'remove';
+            }).map(function (schoolClass) { return schoolClass.id; }) : [],
             days: selected.map(function (checkbox) {
                 return {
                     day: Number(checkbox.dataset.day),
@@ -892,6 +1128,7 @@
                 };
             }),
         };
+        if (editingTimetable) payload.edit_id = editingTimetable.id;
         saveButton.disabled = true;
         errorBox.textContent = '';
         try {

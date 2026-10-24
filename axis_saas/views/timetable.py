@@ -19,6 +19,7 @@ from ..models import (
     PeriodsTimetable, ClassTimetableAssignment,
 )
 from .helpers import get_tenant, require_tenant_type, require_school_feature
+from ..utils.class_display import get_class_display_name
 
 logger = logging.getLogger(__name__)
 # ASSIGN_TEACHERS_HARDENING_V3: all POST endpoints in this file
@@ -165,6 +166,7 @@ def timetable_management(request, schema_name):
                 'id': timetable.id,
                 'title': timetable.title,
                 'label': timetable.label.name if timetable.label_id else '',
+                'break_duration': timetable.break_duration,
                 'days': timetable_days,
                 'day_count': len(timetable_days),
                 'period_count': sum(
@@ -182,6 +184,27 @@ def timetable_management(request, schema_name):
             .distinct()
             .count()
         )
+        assignment_classes = list(
+            classes.select_related('wing_category__parent').order_by('name', 'section')
+        )
+        current_class_assignments = list(
+            ClassTimetableAssignment.objects
+            .filter(school_class_id__in=[school_class.id for school_class in assignment_classes])
+            .select_related('timetable__label')
+            .order_by('timetable__title')
+        )
+        assignments_by_class = {}
+        for assignment in current_class_assignments:
+            assignments_by_class.setdefault(assignment.school_class_id, []).append({
+                'id': assignment.timetable_id,
+                'title': assignment.timetable.title,
+                'label': assignment.timetable.label.name if assignment.timetable.label_id else '',
+            })
+        class_assignment_options = [{
+            'id': school_class.id,
+            'display_name': get_class_display_name(school_class, tenant.tenant_type),
+            'assignments': assignments_by_class.get(school_class.id, []),
+        } for school_class in assignment_classes]
 
     context = {
         'tenant': tenant,
@@ -189,6 +212,7 @@ def timetable_management(request, schema_name):
         'timetable_cards': timetable_cards,
         'timetable_dashboard_data': timetable_cards,
         'slots_by_label_data': slots_by_label,
+        'class_assignment_options': class_assignment_options,
         'active_class_count': active_class_count,
         'assigned_class_count': assigned_class_count,
         'unassigned_class_count': max(0, active_class_count - assigned_class_count),

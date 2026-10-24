@@ -326,6 +326,104 @@ class AddBunchTests(TimetableAPITestBase):
         self.assertEqual(response.status_code, 400, response.content)
         self.assertIn("negative", response.json()["error"].lower())
 
+    def _class_with_existing_timetable(self, label_name="Junior"):
+        with schema_context(self.tenant.schema_name):
+            label = ScheduleLabel.objects.create(name=label_name)
+            existing = PeriodsTimetable.objects.create(
+                title="Existing Schedule", label=label, days=[],
+            )
+            school_class = SchoolClass.objects.create(name="Grade 5", section="A")
+            ClassTimetableAssignment.objects.create(
+                school_class=school_class, timetable=existing,
+            )
+            return school_class, existing
+
+    def _assignment_payload(self, school_class, replace=False):
+        return {
+            "title": "Senior Schedule",
+            "label": "Senior",
+            "break_duration": 0,
+            "assignments": [{"class_id": school_class.id, "replace": replace}],
+            "days": [
+                {"day": 0, "start": "08:00", "end": "14:00",
+                 "periods": 8, "break_after": None},
+            ],
+        }
+
+    def test_different_label_requires_explicit_replace(self):
+        cal = self._ensure_calendar()
+        school_class, _existing = self._class_with_existing_timetable()
+        with schema_context(self.tenant.schema_name):
+            senior = ScheduleLabel.objects.create(name="Senior")
+            DaySchedule.objects.create(
+                academic_calendar=cal, day_of_week=0, order=0,
+                label=senior, start_time="08:00", end_time="14:00",
+                periods=8,
+            )
+
+        response = self._post_json(
+            "api/timetable/periods/bunch/add/",
+            self._assignment_payload(school_class),
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("replace", response.json()["error"].lower())
+        with schema_context(self.tenant.schema_name):
+            self.assertEqual(PeriodsTimetable.objects.count(), 1)
+            self.assertEqual(ClassTimetableAssignment.objects.count(), 1)
+
+    def test_explicit_replace_assigns_new_timetable_to_class(self):
+        cal = self._ensure_calendar()
+        school_class, existing = self._class_with_existing_timetable()
+        with schema_context(self.tenant.schema_name):
+            senior = ScheduleLabel.objects.create(name="Senior")
+            DaySchedule.objects.create(
+                academic_calendar=cal, day_of_week=0, order=0,
+                label=senior, start_time="08:00", end_time="14:00",
+                periods=8,
+            )
+
+        response = self._post_json(
+            "api/timetable/periods/bunch/add/",
+            self._assignment_payload(school_class, replace=True),
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        with schema_context(self.tenant.schema_name):
+            assignments = ClassTimetableAssignment.objects.filter(school_class=school_class)
+            self.assertEqual(assignments.count(), 1)
+            self.assertNotEqual(assignments.get().timetable_id, existing.id)
+            self.assertEqual(assignments.get().timetable.title, "Senior Schedule")
+
+    def test_edit_can_unassign_timetable_from_selected_class(self):
+        cal = self._ensure_calendar()
+        school_class, existing = self._class_with_existing_timetable("Senior")
+        with schema_context(self.tenant.schema_name):
+            senior = ScheduleLabel.objects.get(name="Senior")
+            DaySchedule.objects.create(
+                academic_calendar=cal, day_of_week=0, order=0,
+                label=senior, start_time="08:00", end_time="14:00",
+                periods=8,
+            )
+        payload = self._assignment_payload(school_class)
+        payload.update({
+            "edit_id": existing.id,
+            "assignments": [],
+            "unassign_class_ids": [school_class.id],
+        })
+
+        response = self._post_json(
+            "api/timetable/periods/bunch/add/", payload,
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        with schema_context(self.tenant.schema_name):
+            self.assertFalse(
+                ClassTimetableAssignment.objects.filter(
+                    school_class=school_class, timetable=existing,
+                ).exists()
+            )
+
     def test_break_swallows_entire_day_returns_400(self):
         """A break that eats the whole class window -> HTTP 400."""
         # api_add_bunch resolves `label` via
