@@ -1093,7 +1093,7 @@
             renderClassAssignments();
         } else if (currentStep === 3) {
             if (Array.from(classList.querySelectorAll('[data-class-choice]:checked')).some(function (checkbox) {
-                const mode = classList.querySelector('[data-class-mode="' + checkbox.dataset.classChoice + '"]');
+                const mode = classList.querySelector('select[data-class-mode="' + checkbox.dataset.classChoice + '"]');
                 return mode && !mode.value;
             })) {
                 errorBox.textContent = 'Choose an assignment action for each selected class.';
