@@ -242,6 +242,13 @@ class CentralTimetableWorkspaceTests(TimetableAPITestBase):
         self.assertEqual(len(response.context["timetable_cards"]), 1)
         self.assertEqual(response.context["timetable_cards"][0]["period_count"], 2)
 
+    def test_workspace_script_is_rendered_in_the_supported_base_block(self):
+        response = self.client.get(self.url("timetable/"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "document.querySelectorAll('.tt-tab')")
+        self.assertContains(response, "id=\"generateSchedule\"")
+
 
 class TimetableWorkspaceBackendTests(TimetableAPITestBase):
 
