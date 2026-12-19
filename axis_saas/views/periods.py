@@ -10,9 +10,7 @@ import logging
 from datetime import datetime
 
 from django.db import transaction
-from django.shortcuts import render
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django_tenants.utils import schema_context
 
@@ -20,7 +18,7 @@ from ..models import (
     DaySchedule, AcademicCalendar, ScheduleLabel,
     PeriodsTimetable, ClassTimetableAssignment, SchoolClass,
 )
-from .helpers import get_tenant, require_tenant_type, require_school_feature
+from .helpers import require_tenant_type, require_school_feature
 
 logger = logging.getLogger(__name__)
 
@@ -365,55 +363,6 @@ def _reconcile_timetables_inner(schema_name, schedules):
                 'TIMETABLE_PERIODS_V2: could not write delete '
                 'notification for schema %s: %s', schema_name, _exc,
             )
-
-
-# ---------------------------------------------------------------------
-# Page
-# ---------------------------------------------------------------------
-@require_tenant_type(['school', 'wing_school', 'single_small_school'])
-@require_school_feature('timetable_management')
-def periods_management(request, schema_name):
-    tenant = get_tenant(request, schema_name)
-
-    with schema_context(schema_name):
-        # One-time migration from session (old) to DB (new)
-        _migrate_session_to_db(request, schema_name)
-
-        labels = list(ScheduleLabel.objects.all().order_by('name'))
-
-        slots_by_label = {}
-        for lbl in labels:
-            # TIMETABLE_FK_REFACTOR_V1: filter on the FK, not a name string.
-            schedules = DaySchedule.objects.filter(
-                label=lbl,
-            ).order_by('day_of_week', 'order')
-            slots_by_label[lbl.name] = [
-                {
-                    'id': ds.id,
-                    'day': ds.day_of_week,
-                    'day_label': ds.get_day_of_week_display(),
-                    'start': ds.start_time.strftime('%H:%M'),
-                    'end': ds.end_time.strftime('%H:%M'),
-                    'periods': ds.periods,
-                    'duration': ds.duration,
-                }
-                for ds in schedules
-            ]
-
-        # TIMETABLE_OPTIMISTIC_LOCK_V1: reconciliation used to run on every
-        # page load here. It is now triggered by DaySchedule post_save /
-        # post_delete signals (see axis_saas/signals.py), so a page view
-        # no longer pays the O(#timetables × #days) cost on every GET.
-        timetables = _load_timetables()
-
-    context = {
-        'tenant': tenant,
-        'labels': labels,
-        'slots_by_label_json': json.dumps(slots_by_label),
-        'timetables_json': json.dumps(timetables),
-        'logo_url': tenant.school_logo.url if tenant.school_logo else None,
-    }
-    return render(request, 'tenant/timetable_periods.html', context)
 
 
 # ---------------------------------------------------------------------

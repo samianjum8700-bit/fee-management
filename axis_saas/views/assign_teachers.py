@@ -33,9 +33,9 @@ import json
 import logging
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.http import JsonResponse
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from django_tenants.utils import schema_context
@@ -129,6 +129,67 @@ def _class_timetable_periods(timetable):
     return periods
 
 
+def _class_timetable_period_slots(timetable):
+    """Map real lesson slots to their clock-time intervals."""
+    slots = {}
+    if timetable is None or not timetable.days:
+        return slots
+    for day in timetable.days:
+        try:
+            day_of_week = int(day.get('day_of_week'))
+        except (TypeError, ValueError):
+            continue
+        for period in day.get('periods') or []:
+            if period.get('is_break'):
+                continue
+            try:
+                order = int(period.get('order'))
+                start_hour, start_minute = map(int, period['start'].split(':')[:2])
+                end_hour, end_minute = map(int, period['end'].split(':')[:2])
+            except (KeyError, TypeError, ValueError):
+                continue
+            start = start_hour * 60 + start_minute
+            end = end_hour * 60 + end_minute
+            if order < 1 or start < 0 or end > 24 * 60 or start >= end:
+                continue
+            slots.setdefault((day_of_week, order), set()).add((start, end))
+    return slots
+
+
+def _period_intervals_overlap(left, right):
+    return left[0] < right[1] and right[0] < left[1]
+
+
+def _class_period_slots(class_ids):
+    slots_by_class = {}
+    if not class_ids:
+        return slots_by_class
+    assignments = (
+        ClassTimetableAssignment.objects
+        .filter(school_class_id__in=class_ids)
+        .select_related('timetable')
+    )
+    for assignment in assignments:
+        class_slots = slots_by_class.setdefault(assignment.school_class_id, {})
+        for key, intervals in _class_timetable_period_slots(
+            assignment.timetable,
+        ).items():
+            class_slots.setdefault(key, set()).update(intervals)
+    return slots_by_class
+
+
+def _schedule_slots_conflict(day, order, intervals, other_day, other_order, other_intervals):
+    if day != other_day:
+        return False
+    if intervals and other_intervals:
+        return any(
+            _period_intervals_overlap(slot, occupied)
+            for slot in intervals
+            for occupied in other_intervals
+        )
+    return order == other_order
+
+
 def _teacher_on_leave_today(staff, today=None):
     if staff is None:
         return False
@@ -144,114 +205,6 @@ def _teacher_on_leave_today(staff, today=None):
 
 def _admin_username(request):
     return (request.session.get('school_admin_username') or 'admin') or 'admin'
-
-
-# ---------------------------------------------------------------------
-# Main landing page
-# ---------------------------------------------------------------------
-
-@require_tenant_type(['school', 'wing_school', 'single_small_school'])
-@require_school_feature('timetable_management')
-def timetable_assign_teachers(request, schema_name):
-    """Main page: shows classes that have a periods timetable + a
-    button to open the assignment modal."""
-    tenant = get_tenant(request, schema_name)
-
-    with schema_context(schema_name):
-        class_assignments = list(
-            ClassTimetableAssignment.objects
-            .select_related(
-                'school_class__wing_category__parent',
-                'timetable__label',
-            )
-            .filter(school_class__is_active=True)
-            .order_by('school_class__name', 'school_class__section')
-        )
-
-        _counts = dict(
-            PeriodTeacherAssignment.objects
-            .filter(school_class__is_active=True, subject__isnull=False)
-            .values('school_class_id')
-            .annotate(n=Count('id'))
-            .values_list('school_class_id', 'n')
-        )
-
-        _grouped = {}
-        for a in class_assignments:
-            cls = a.school_class
-            g = _grouped.get(cls.id)
-            if g is None:
-                g = {
-                    'class_id': cls.id,
-                    'class_display_name': get_class_display_name(cls, tenant.tenant_type),
-                    'timetables': [],
-                    'labels': [],
-                }
-                _grouped[cls.id] = g
-            g['timetables'].append(a.timetable)
-            if a.timetable is not None and a.timetable.label_id:
-                _lbl = a.timetable.label.name
-                if _lbl not in g['labels']:
-                    g['labels'].append(_lbl)
-
-        class_rows = []
-        for g in _grouped.values():
-            # ASSIGN_PERIODS_COUNT_MERGE_FIX_V1: sum DISTINCT
-            # (day_of_week, period_order) pairs across every timetable
-            # assigned to this class. The grid the Manage button opens
-            # uses the same union view (see api_get_teacher_assignments
-            # — _merged_days_by_dow), so this count now matches it.
-            _merged_orders = {}
-            for _tt in g['timetables']:
-                if _tt is None:
-                    continue
-                for _d in (_tt.days or []):
-                    _dow = _d.get('day_of_week')
-                    if _dow is None:
-                        continue
-                    _bucket = _merged_orders.setdefault(_dow, set())
-                    for _p in (_d.get('periods') or []):
-                        if _p.get('is_break'):
-                            continue
-                        _order = _p.get('order')
-                        if _order is not None:
-                            _bucket.add(_order)
-            total_periods = sum(len(_s) for _s in _merged_orders.values())
-            _label_display = ', '.join(g['labels']) or 'Timetable'
-            class_rows.append({
-                'class_id': g['class_id'],
-                'class_display_name': g['class_display_name'],
-                'display_label': _label_display,
-                'labels': list(g['labels']),
-                'timetable_title': _label_display,
-                'timetable_label': '',
-                'timetable_count': len(g['timetables']),
-                'total_periods': total_periods,
-                'assigned_count': _counts.get(g['class_id'], 0),
-            })
-
-        assigned_class_ids = {a.school_class_id for a in class_assignments}
-        classes_without_timetable = []
-        # B2b fix: __parent is read by get_class_display_name for
-        # wing schools; without it every row pays one extra query.
-        for c in SchoolClass.objects.filter(is_active=True).select_related('wing_category__parent').order_by('name', 'section'):
-            if c.id not in assigned_class_ids:
-                classes_without_timetable.append({
-                    'id': c.id,
-                    'display_name': get_class_display_name(c, tenant.tenant_type),
-                })
-
-    context = {
-        'tenant': tenant,
-        'class_rows': class_rows,
-        'classes_without_timetable': classes_without_timetable,
-        'logo_url': tenant.school_logo.url if tenant.school_logo else None,
-    }
-    response = render(request, 'tenant/timetable_assign_teachers.html', context)
-    response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-    response['Pragma'] = 'no-cache'
-    response['Expires'] = '0'
-    return response
 
 
 # ---------------------------------------------------------------------
@@ -488,6 +441,12 @@ def api_save_teacher_assignments(request, schema_name, class_id):
             {'success': False, 'error': 'Invalid JSON'}, status=400,
         )
 
+    if not isinstance(data, dict):
+        return JsonResponse(
+            {'success': False, 'error': 'JSON body must be an object.'},
+            status=400,
+        )
+
     items = data.get('assignments', [])
     if not isinstance(items, list):
         return JsonResponse(
@@ -495,9 +454,10 @@ def api_save_teacher_assignments(request, schema_name, class_id):
             status=400,
         )
 
-    client_tt_updated_at = (data.get('timetable_updated_at') or '').strip()
+    version_token = data.get('timetable_updated_at')
+    client_tt_updated_at = version_token.strip() if isinstance(version_token, str) else ''
     admin_user = _admin_username(request)
-    allow_empty = bool(data.get('allow_empty', False))
+    allow_empty = data.get('allow_empty') is True
 
     with schema_context(schema_name):
         with transaction.atomic():
@@ -609,9 +569,12 @@ def api_save_teacher_assignments(request, schema_name, class_id):
             # must accept any (day, period) that exists in at least
             # one of them.
             valid_periods = set()
+            own_period_slots = {}
             for _a in all_assignments:
                 if _a.timetable is not None:
                     valid_periods |= _class_timetable_periods(_a.timetable)
+                    for _key, _intervals in _class_timetable_period_slots(_a.timetable).items():
+                        own_period_slots.setdefault(_key, set()).update(_intervals)
 
             class_subject_teacher = {
                 cs.subject_id: cs.teacher_id
@@ -623,11 +586,24 @@ def api_save_teacher_assignments(request, schema_name, class_id):
 
             # ---- Parse planned into a dict --------------------------
             planned = {}
+            invalid_items = []
             for item in items:
+                if not isinstance(item, dict):
+                    invalid_items.append('Each assignment must be an object.')
+                    continue
                 try:
                     day = int(item.get('day'))
                     order = int(item.get('order'))
                 except (TypeError, ValueError):
+                    invalid_items.append('Every assignment needs a valid day and period number.')
+                    continue
+                if day < 0 or day > 6 or order < 1:
+                    invalid_items.append('Day must be 0–6 and period number must be positive.')
+                    continue
+                if (day, order) in planned:
+                    invalid_items.append(
+                        f'{_day_label(day)} P{order} was submitted more than once.'
+                    )
                     continue
                 subj_raw = item.get('subject_id')
                 if subj_raw in (None, '', 'null', 0, '0'):
@@ -636,8 +612,31 @@ def api_save_teacher_assignments(request, schema_name, class_id):
                     try:
                         subj_id = int(subj_raw)
                     except (TypeError, ValueError):
+                        invalid_items.append(
+                            f'{_day_label(day)} P{order} has an invalid subject.'
+                        )
                         continue
                 planned[(day, order)] = subj_id
+
+            if invalid_items:
+                return JsonResponse({
+                    'success': False,
+                    'error': ' '.join(invalid_items),
+                }, status=400)
+
+            unavailable_subjects = sorted({
+                subject_id for subject_id in planned.values()
+                if subject_id is not None and subject_id not in class_subject_teacher
+            })
+            if unavailable_subjects:
+                return JsonResponse({
+                    'success': False,
+                    'error': (
+                        'Every selected subject must have an active teacher '
+                        'assigned to this class. Invalid subject ID(s): '
+                        + ', '.join(map(str, unavailable_subjects))
+                    ),
+                }, status=400)
 
             # ---- Race-condition fix: lock affected Staff rows ------
             # Any two concurrent saves that assign the same teacher to
@@ -667,7 +666,6 @@ def api_save_teacher_assignments(request, schema_name, class_id):
             # longer exists in the class's current timetable. Without
             # this a class whose timetable shrank causes phantom
             # conflicts at save time.
-            _other_busy = {}
             _other_pta_rows = list(
                 PeriodTeacherAssignment.objects
                 .filter(teacher__isnull=False)
@@ -678,6 +676,7 @@ def api_save_teacher_assignments(request, schema_name, class_id):
             )
             _ob_class_ids = {r.school_class_id for r in _other_pta_rows}
             _ob_valid = {}
+            _ob_period_slots = {}
             if _ob_class_ids:
                 for _cta in (
                     ClassTimetableAssignment.objects
@@ -688,16 +687,13 @@ def api_save_teacher_assignments(request, schema_name, class_id):
                         _cta.school_class_id, set(),
                     )
                     _bucket |= _class_timetable_periods(_cta.timetable)
-            for _pta in _other_pta_rows:
-                _valid = _ob_valid.get(_pta.school_class_id)
-                if _valid is None or (
-                    _pta.day_of_week, _pta.period_order
-                ) not in _valid:
-                    continue
-                _other_busy[
-                    (_pta.teacher_id, _pta.day_of_week, _pta.period_order)
-                ] = _pta
-
+                    _slots = _ob_period_slots.setdefault(
+                        _cta.school_class_id, {},
+                    )
+                    for _key, _intervals in _class_timetable_period_slots(
+                        _cta.timetable,
+                    ).items():
+                        _slots.setdefault(_key, set()).update(_intervals)
             existing_map = {
                 (pta.day_of_week, pta.period_order): pta
                 for pta in PeriodTeacherAssignment.objects
@@ -727,6 +723,47 @@ def api_save_teacher_assignments(request, schema_name, class_id):
                     ],
                 }, status=400)
 
+            effective_subjects = {
+                key: assignment.subject_id
+                for key, assignment in existing_map.items()
+            }
+            for key, subject_id in planned.items():
+                if subject_id is None:
+                    effective_subjects.pop(key, None)
+                else:
+                    effective_subjects[key] = subject_id
+            teacher_slots = []
+            for (day, order), subject_id in effective_subjects.items():
+                assignment = existing_map.get((day, order))
+                teacher_id = class_subject_teacher.get(subject_id)
+                if teacher_id is None and assignment is not None:
+                    teacher_id = assignment.teacher_id
+                if teacher_id is not None:
+                    teacher_slots.append((
+                        teacher_id, day, order,
+                        own_period_slots.get((day, order), set()),
+                    ))
+            for index, (teacher_id, day, order, intervals) in enumerate(teacher_slots):
+                overlap = next((
+                    (other_day, other_order)
+                    for other_teacher, other_day, other_order, other_intervals
+                    in teacher_slots[index + 1:]
+                    if teacher_id == other_teacher
+                    and _schedule_slots_conflict(
+                        day, order, intervals,
+                        other_day, other_order, other_intervals,
+                    )
+                ), None)
+                if overlap:
+                    return JsonResponse({
+                        'success': False,
+                        'error': (
+                            f'Teacher is assigned to overlapping lessons in '
+                            f'this class: {_day_label(day)} P{order} and '
+                            f'{_day_label(overlap[0])} P{overlap[1]}.'
+                        ),
+                    }, status=400)
+
             # ---- Conflict check (safe now) -------------------------
             conflicts = []
             for (day, order), subj_id in planned.items():
@@ -738,8 +775,32 @@ def api_save_teacher_assignments(request, schema_name, class_id):
                 existing = existing_map.get((day, order))
                 if existing is not None and existing.teacher_id == tid:
                     continue
-                busy = _other_busy.get((tid, day, order))
-                if busy is not None:
+                candidate_intervals = own_period_slots.get((day, order), set())
+                conflicting_rows = []
+                for busy in _other_pta_rows:
+                    if busy.teacher_id != tid or busy.day_of_week != day:
+                        continue
+                    busy_valid = _ob_valid.get(busy.school_class_id)
+                    if busy_valid is None or (
+                        busy.day_of_week, busy.period_order
+                    ) not in busy_valid:
+                        continue
+                    busy_intervals = _ob_period_slots.get(
+                        busy.school_class_id, {},
+                    ).get((busy.day_of_week, busy.period_order), set())
+                    overlaps = (
+                        any(
+                            _period_intervals_overlap(candidate, occupied)
+                            for candidate in candidate_intervals
+                            for occupied in busy_intervals
+                        )
+                        if candidate_intervals and busy_intervals
+                        else busy.period_order == order
+                    )
+                    if overlaps:
+                        conflicting_rows.append(busy)
+                if conflicting_rows:
+                    busy = conflicting_rows[0]
                     teacher_name = (
                         busy.teacher.full_name if busy.teacher else str(tid)
                     )
@@ -754,11 +815,13 @@ def api_save_teacher_assignments(request, schema_name, class_id):
                         'class': busy_class,
                         'day': day,
                         'order': order,
+                        'conflicting_period': busy.period_order,
                     })
             if conflicts:
                 msgs = [
                     f"{c['teacher']} is already teaching {c['class']} "
-                    f"on {_day_label(c['day'])} P{c['order']}."
+                    f"on {_day_label(c['day'])} P{c['conflicting_period']} "
+                    f"during {_day_label(c['day'])} P{c['order']}."
                     for c in conflicts
                 ]
                 return JsonResponse({
@@ -923,77 +986,26 @@ def api_get_todays_leave(request, schema_name):
         )
         absent_periods = list(absent_periods_qs)
 
-        # ---- ASSIGN_TEACHERS_HARDENING_V3: orphan filter -----------
-        # Drop rows whose (day, period) no longer exists in the
-        # class's assigned timetable. Batched: one query for all
-        # relevant ClassTimetableAssignment rows.
-        _cls_ids = {ap.school_class_id for ap in absent_periods}
-        _valid_by_class = {}
-        if _cls_ids:
-            for _cta in (
-                ClassTimetableAssignment.objects
-                .filter(school_class_id__in=_cls_ids)
-                .select_related('timetable')
-            ):
-                _valid_by_class[_cta.school_class_id] = (
-                    _class_timetable_periods(_cta.timetable)
-                )
-        # FIXTURE_FALSE_EMPTY_FIX_V2: keep every PTA row for a
-        # teacher on leave today. The V1 orphan filter dropped
-        # rows whenever the class timetable JSON was out of
-        # sync with the PTA rows, hiding teachers who
-        # genuinely had a period today.
-        absent_periods = list(absent_periods)
-
-        # BUG-6 fix: filter orphan PTA rows before treating a
-        # teacher as busy at a period. A row whose (day, period)
-        # no longer exists in its class's timetable must not
-        # count, otherwise a free teacher shows up as busy.
-        _busy_class_ids = set(
+        busy_rows = list(
             PeriodTeacherAssignment.objects
             .filter(day_of_week=today_dow, teacher__isnull=False)
-            .values_list('school_class_id', flat=True)
+            .values_list('teacher_id', 'period_order', 'school_class_id', 'day_of_week')
         )
-        _busy_valid_map = {}
-        if _busy_class_ids:
-            for _cta in (
-                ClassTimetableAssignment.objects
-                .filter(school_class_id__in=_busy_class_ids)
-                .select_related('timetable')
-            ):
-                _busy_valid_map[_cta.school_class_id] = (
-                    _class_timetable_periods(_cta.timetable)
-                )
-        busy_rows = (
-            PeriodTeacherAssignment.objects
-            .filter(day_of_week=today_dow, teacher__isnull=False)
-            .values_list('teacher_id', 'period_order', 'school_class_id')
-        )
-        busy_by_period = {}
-        for _tid, _porder, _cid in busy_rows:
-            # FIXTURE_FALSE_EMPTY_FIX_V1: mirror of the absent-period
-            # filter above. If the class has no current timetable we
-            # cannot decide the period is invalid, so we keep the
-            # teacher marked as busy rather than pretending they are
-            # free and offering them as a substitute.
-            _valid = _busy_valid_map.get(_cid)
-            if _valid is not None and (today_dow, _porder) not in _valid:
-                continue
-            busy_by_period.setdefault(_porder, set()).add(_tid)
-
-        existing_subs = {}
-        for sa in (
+        existing_sub_rows = list(
             SubstituteAssignment.objects
             .filter(date=today, day_of_week=today_dow)
             .select_related('substitute_teacher')
-        ):
-            existing_subs[(sa.school_class_id, sa.period_order)] = sa
-
-        already_used_sub_by_period = {}
-        for sa in existing_subs.values():
-            already_used_sub_by_period.setdefault(
-                sa.period_order, set(),
-            ).add(sa.substitute_teacher_id)
+        )
+        class_ids = (
+            {row[2] for row in busy_rows}
+            | {ap.school_class_id for ap in absent_periods}
+            | {row.school_class_id for row in existing_sub_rows}
+        )
+        slots_by_class = _class_period_slots(class_ids)
+        existing_subs = {
+            (row.school_class_id, row.period_order): row
+            for row in existing_sub_rows
+        }
 
         all_active_teachers = list(
             Staff.objects.filter(status='active').order_by('full_name')
@@ -1008,8 +1020,9 @@ def api_get_todays_leave(request, schema_name):
             cls = ap.school_class
             subject = ap.subject
 
-            busy_at_period = busy_by_period.get(period, set())
-            used_subs = already_used_sub_by_period.get(period, set())
+            target_slots = slots_by_class.get(cls.id, {}).get(
+                (today_dow, period), set(),
+            )
 
             free_teachers = []
             for t in all_active_teachers:
@@ -1017,9 +1030,32 @@ def api_get_todays_leave(request, schema_name):
                     continue
                 if t.id in on_leave_ids:
                     continue
-                if t.id in busy_at_period:
+                busy = False
+                for teacher_id, busy_period, busy_class_id, busy_day in busy_rows:
+                    busy_slots = slots_by_class.get(busy_class_id, {}).get(
+                        (busy_day, busy_period), set(),
+                    )
+                    if teacher_id == t.id and _schedule_slots_conflict(
+                        today_dow, period, target_slots, busy_day,
+                        busy_period, busy_slots,
+                    ):
+                        busy = True
+                        break
+                if busy:
                     continue
-                if t.id in used_subs:
+                already_covering = any(
+                    sa.substitute_teacher_id == t.id
+                    and _schedule_slots_conflict(
+                        today_dow, period, target_slots, sa.day_of_week,
+                        sa.period_order,
+                        slots_by_class.get(sa.school_class_id, {}).get(
+                            (sa.day_of_week, sa.period_order), set(),
+                        ),
+                    )
+                    and (sa.school_class_id, sa.period_order) != (cls.id, period)
+                    for sa in existing_sub_rows
+                )
+                if already_covering:
                     continue
                 free_teachers.append({
                     'id': t.id,
@@ -1194,18 +1230,24 @@ def api_create_substitute(request, schema_name):
             # period if no specialist is free.
 
             # Period must exist in the class's assigned timetable
-            assignment = (
+            class_assignments = list(
                 ClassTimetableAssignment.objects
                 .select_related('timetable')
                 .filter(school_class=school_class)
-                .first()
             )
-            if assignment is None or assignment.timetable is None:
+            if not class_assignments:
                 return JsonResponse({
                     'success': False,
                     'error': 'Class has no assigned timetable.',
                 }, status=400)
-            valid_periods = _class_timetable_periods(assignment.timetable)
+            valid_periods = set()
+            period_slots = {}
+            for assignment in class_assignments:
+                valid_periods |= _class_timetable_periods(assignment.timetable)
+                for key, intervals in _class_timetable_period_slots(
+                    assignment.timetable,
+                ).items():
+                    period_slots.setdefault(key, set()).update(intervals)
             if (today_dow, period_order) not in valid_periods:
                 return JsonResponse({
                     'success': False,
@@ -1255,34 +1297,66 @@ def api_create_substitute(request, schema_name):
                     ),
                 }, status=400)
 
-            # Substitute must be free at this period
-            busy = PeriodTeacherAssignment.objects.filter(
-                teacher=substitute,
-                day_of_week=today_dow,
-                period_order=period_order,
-            ).exclude(school_class=school_class).exists()
-            if busy:
+            target_intervals = period_slots.get(
+                (today_dow, period_order), set(),
+            )
+            busy_rows = list(
+                PeriodTeacherAssignment.objects
+                .filter(teacher=substitute, day_of_week=today_dow)
+                .select_related('school_class')
+            )
+            busy_slots = _class_period_slots({
+                row.school_class_id for row in busy_rows
+            })
+            conflicting_assignment = next((
+                row for row in busy_rows
+                if _schedule_slots_conflict(
+                    today_dow, period_order, target_intervals,
+                    row.day_of_week, row.period_order,
+                    busy_slots.get(row.school_class_id, {}).get(
+                        (row.day_of_week, row.period_order), set(),
+                    ),
+                )
+            ), None)
+            if conflicting_assignment:
                 return JsonResponse({
                     'success': False,
                     'error': (
-                        f'{substitute.full_name} is already teaching another '
-                        f'class at period {period_order}.'
+                        f'{substitute.full_name} is already teaching '
+                        f'{conflicting_assignment.school_class} at '
+                        f'period {conflicting_assignment.period_order}, '
+                        f'which overlaps this lesson.'
                     ),
                 }, status=400)
 
-            # Substitute must not already be covering elsewhere
-            clash = SubstituteAssignment.objects.filter(
+            clashes = list(SubstituteAssignment.objects.filter(
                 substitute_teacher=substitute,
                 date=today,
                 day_of_week=today_dow,
+            ).exclude(
+                school_class=school_class,
                 period_order=period_order,
-            ).exclude(school_class=school_class).first()
+            ).select_related('school_class'))
+            cover_slots = _class_period_slots({
+                row.school_class_id for row in clashes
+            })
+            clash = next((
+                row for row in clashes
+                if _schedule_slots_conflict(
+                    today_dow, period_order, target_intervals,
+                    row.day_of_week, row.period_order,
+                    cover_slots.get(row.school_class_id, {}).get(
+                        (row.day_of_week, row.period_order), set(),
+                    ),
+                )
+            ), None)
             if clash:
                 return JsonResponse({
                     'success': False,
                     'error': (
                         f'{substitute.full_name} is already covering '
-                        f'{clash.school_class} at this period.'
+                        f'{clash.school_class} at period {clash.period_order}, '
+                        f'which overlaps this lesson.'
                     ),
                 }, status=400)
 

@@ -271,13 +271,52 @@ class SaveAssignmentValidationTests(AssignTeachersTestBase):
             f'api/timetable/teacher-assignments/{school_class.id}/save/',
             payload,
         )
-        # Endpoint returns 200 with skipped count (subject not in
-        # active-teacher map), not 400. Either way, no row saved.
+        self.assertEqual(response.status_code, 400, response.content)
         with schema_context(self.tenant.schema_name):
             self.assertFalse(
                 PeriodTeacherAssignment.objects.filter(
                     school_class=school_class, period_order=1,
                 ).exists()
+            )
+
+    def test_duplicate_slot_in_payload_is_rejected_without_writes(self):
+        school_class = self._make_class()
+        teacher = self._make_teacher('Valid', 'Teacher')
+        subject = self._make_subject('Science')
+        self._assign_subject(school_class, subject, teacher)
+        self._make_timetable(periods=8)
+        response = self._post_json(
+            f'api/timetable/teacher-assignments/{school_class.id}/save/',
+            {'assignments': [
+                {'day': 0, 'order': 1, 'subject_id': subject.id},
+                {'day': 0, 'order': 1, 'subject_id': subject.id},
+            ]},
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('more than once', response.json()['error'])
+        with schema_context(self.tenant.schema_name):
+            self.assertFalse(
+                PeriodTeacherAssignment.objects.filter(school_class=school_class).exists()
+            )
+
+    def test_subject_not_assigned_to_class_is_rejected(self):
+        school_class = self._make_class()
+        teacher = self._make_teacher('Valid', 'Teacher')
+        subject = self._make_subject('Science')
+        other_subject = self._make_subject('History')
+        self._assign_subject(school_class, subject, teacher)
+        self._make_timetable(periods=8)
+        response = self._post_json(
+            f'api/timetable/teacher-assignments/{school_class.id}/save/',
+            {'assignments': [
+                {'day': 0, 'order': 1, 'subject_id': other_subject.id},
+            ]},
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('active teacher', response.json()['error'])
+        with schema_context(self.tenant.schema_name):
+            self.assertFalse(
+                PeriodTeacherAssignment.objects.filter(school_class=school_class).exists()
             )
 
 
@@ -379,6 +418,65 @@ class ServerSideConflictTests(AssignTeachersTestBase):
                 PeriodTeacherAssignment.objects.filter(
                     school_class=class_b, period_order=1,
                 ).exists()
+            )
+
+    def test_overlapping_clock_times_conflict_even_when_period_numbers_differ(self):
+        class_a = self._make_class('Grade 1', 'A')
+        class_b = self._make_class('Grade 2', 'B')
+        teacher = self._make_teacher('Overlap', 'Teacher')
+        subject = self._make_subject('Math')
+        with schema_context(self.tenant.schema_name):
+            ClassSubject.objects.create(
+                school_class=class_a, subject=subject, teacher=teacher,
+                is_active=True,
+            )
+            ClassSubject.objects.create(
+                school_class=class_b, subject=subject, teacher=teacher,
+                is_active=True,
+            )
+            cal, _ = AcademicCalendar.objects.get_or_create(pk=1)
+            label_a = ScheduleLabel.objects.create(name='Morning A')
+            label_b = ScheduleLabel.objects.create(name='Morning B')
+            timetable_a = PeriodsTimetable.objects.create(
+                title='Morning A', label=label_a, days=[{
+                    'day_of_week': 0,
+                    'periods': [
+                        {'order': 1, 'start': '08:00', 'end': '08:30', 'is_break': False},
+                        {'order': 2, 'start': '08:30', 'end': '09:15', 'is_break': False},
+                    ],
+                }],
+            )
+            timetable_b = PeriodsTimetable.objects.create(
+                title='Morning B', label=label_b, days=[{
+                    'day_of_week': 0,
+                    'periods': [
+                        {'order': 1, 'start': '08:00', 'end': '08:45', 'is_break': False},
+                    ],
+                }],
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=class_a, timetable=timetable_a,
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=class_b, timetable=timetable_b,
+            )
+            PeriodTeacherAssignment.objects.create(
+                school_class=class_a, day_of_week=0, period_order=2,
+                subject=subject, teacher=teacher,
+            )
+
+        response = self._post_json(
+            f'api/timetable/teacher-assignments/{class_b.id}/save/',
+            {'assignments': [
+                {'day': 0, 'order': 1, 'subject_id': subject.id},
+            ]},
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('conflict', response.json()['error'].lower())
+        self.assertIn('P2', response.json()['error'])
+        with schema_context(self.tenant.schema_name):
+            self.assertFalse(
+                PeriodTeacherAssignment.objects.filter(school_class=class_b).exists()
             )
 
 

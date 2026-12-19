@@ -55,16 +55,16 @@ class TimetableAssignTeachersPageTests(AssignTeachersTestBase):
         return cls, tt
 
     def test_page_renders_with_no_classes(self):
-        response = self.client.get(self.url('timetable/assign-teachers/'))
+        response = self.client.get(self.url('timetable/'))
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertContains(response, 'Assign Periods to Teachers')
-        self.assertEqual(list(response.context['class_rows']), [])
+        self.assertContains(response, 'Subject &amp; teacher allocation')
+        self.assertEqual(list(response.context['teacher_class_rows']), [])
 
     def test_page_renders_with_classes_and_timetables(self):
         cls, tt = self._make_class_with_timetable('Grade 1', 'A', periods=8)
-        response = self.client.get(self.url('timetable/assign-teachers/'))
+        response = self.client.get(self.url('timetable/'))
         self.assertEqual(response.status_code, 200, response.content)
-        rows = response.context['class_rows']
+        rows = response.context['teacher_class_rows']
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['class_id'], cls.id)
         self.assertEqual(rows[0]['total_periods'], 8)
@@ -80,14 +80,14 @@ class TimetableAssignTeachersPageTests(AssignTeachersTestBase):
                 school_class=cls, day_of_week=0, period_order=1,
                 subject=subj, teacher=teacher,
             )
-        response = self.client.get(self.url('timetable/assign-teachers/'))
+        response = self.client.get(self.url('timetable/'))
         self.assertEqual(response.status_code, 200, response.content)
-        rows = response.context['class_rows']
+        rows = response.context['teacher_class_rows']
         self.assertEqual(rows[0]['assigned_count'], 1)
 
     def test_page_reports_classes_without_timetable(self):
         self._make_class('Orphan', 'Z')
-        response = self.client.get(self.url('timetable/assign-teachers/'))
+        response = self.client.get(self.url('timetable/'))
         self.assertEqual(response.status_code, 200, response.content)
         names = [c['display_name'] for c in response.context['classes_without_timetable']]
         self.assertTrue(any('Orphan' in n for n in names))
@@ -116,11 +116,15 @@ class TimetableAssignTeachersPageTests(AssignTeachersTestBase):
             self._make_class_with_timetable(f'Grade {i}', 'A', periods=8)
 
         with CaptureQueriesContext(connection) as ctx:
-            response = self.client.get(self.url('timetable/assign-teachers/'))
+            response = self.client.get(self.url('timetable/'))
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(len(response.context['class_rows']), 5)
+        self.assertEqual(len(response.context['teacher_class_rows']), 5)
         self.assertLessEqual(
             len(ctx.captured_queries), 20,
             'N+1 regression: %d queries executed, ceiling 20'
             % len(ctx.captured_queries),
         )
+
+    def test_legacy_teacher_page_redirects_to_central_workspace(self):
+        response = self.client.get(self.url('timetable/assign-teachers/'))
+        self.assertRedirects(response, self.url('timetable/'))

@@ -16,9 +16,10 @@ from ..models import (
     AcademicCalendar, Holiday, Period, TimetableEntry,
     SchoolClass, Subject, Staff, DaySchedule,
     WeeklyHoliday, AnnualHoliday, Vacation, ScheduleLabel,
-    PeriodsTimetable, ClassTimetableAssignment,
+    PeriodsTimetable, ClassTimetableAssignment, PeriodTeacherAssignment,
 )
 from .helpers import get_tenant, require_tenant_type, require_school_feature
+from .periods import _migrate_session_to_db
 from ..utils.class_display import get_class_display_name
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ def get_next_occurrence(month: int, day: int) -> date:
 def timetable_management(request, schema_name):
     tenant = get_tenant(request, schema_name)
     with schema_context(schema_name):
+        _migrate_session_to_db(request, schema_name)
         calendar, _ = AcademicCalendar.objects.get_or_create(pk=1)
         periods = Period.objects.filter(academic_calendar=calendar).order_by('order')
         holidays = Holiday.objects.all().order_by('date')
@@ -194,17 +196,65 @@ def timetable_management(request, schema_name):
             .order_by('timetable__title')
         )
         assignments_by_class = {}
+        assignment_objects_by_class = {}
+        timetables_by_class = {}
         for assignment in current_class_assignments:
             assignments_by_class.setdefault(assignment.school_class_id, []).append({
                 'id': assignment.timetable_id,
                 'title': assignment.timetable.title,
                 'label': assignment.timetable.label.name if assignment.timetable.label_id else '',
             })
+            assignment_objects_by_class.setdefault(assignment.school_class_id, []).append(assignment)
+            timetables_by_class.setdefault(assignment.school_class_id, []).append(assignment.timetable)
         class_assignment_options = [{
             'id': school_class.id,
             'display_name': get_class_display_name(school_class, tenant.tenant_type),
             'assignments': assignments_by_class.get(school_class.id, []),
         } for school_class in assignment_classes]
+        class_assignment_rows = [{
+            'school_class': school_class,
+            'display_name': get_class_display_name(school_class, tenant.tenant_type),
+            'assignments': assignment_objects_by_class.get(school_class.id, []),
+        } for school_class in assignment_classes]
+
+        teacher_assignment_counts = dict(
+            PeriodTeacherAssignment.objects
+            .filter(school_class__is_active=True, subject__isnull=False)
+            .values('school_class_id')
+            .annotate(n=Count('id'))
+            .values_list('school_class_id', 'n')
+        )
+        teacher_class_rows = []
+        classes_without_timetable = []
+        for school_class in assignment_classes:
+            class_timetables = timetables_by_class.get(school_class.id, [])
+            if not class_timetables:
+                classes_without_timetable.append({
+                    'id': school_class.id,
+                    'display_name': get_class_display_name(school_class, tenant.tenant_type),
+                })
+                continue
+            merged_orders = {}
+            labels = []
+            for class_timetable in class_timetables:
+                label_name = class_timetable.label.name if class_timetable.label_id else ''
+                if label_name and label_name not in labels:
+                    labels.append(label_name)
+                for day in class_timetable.days or []:
+                    day_number = day.get('day_of_week')
+                    if day_number is None:
+                        continue
+                    orders = merged_orders.setdefault(day_number, set())
+                    for period in day.get('periods') or []:
+                        if not period.get('is_break') and period.get('order') is not None:
+                            orders.add(period.get('order'))
+            teacher_class_rows.append({
+                'class_id': school_class.id,
+                'class_display_name': get_class_display_name(school_class, tenant.tenant_type),
+                'display_label': ', '.join(labels) or 'Timetable',
+                'total_periods': sum(len(orders) for orders in merged_orders.values()),
+                'assigned_count': teacher_assignment_counts.get(school_class.id, 0),
+            })
 
     context = {
         'tenant': tenant,
@@ -213,6 +263,10 @@ def timetable_management(request, schema_name):
         'timetable_dashboard_data': timetable_cards,
         'slots_by_label_data': slots_by_label,
         'class_assignment_options': class_assignment_options,
+        'class_assignment_rows': class_assignment_rows,
+        'teacher_class_rows': teacher_class_rows,
+        'classes_without_timetable': classes_without_timetable,
+        'timetable_assignment_count': len(current_class_assignments),
         'active_class_count': active_class_count,
         'assigned_class_count': assigned_class_count,
         'unassigned_class_count': max(0, active_class_count - assigned_class_count),

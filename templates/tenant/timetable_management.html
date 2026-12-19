@@ -329,12 +329,26 @@
     .workspace-view-period { padding:.5rem; border:1px solid var(--border); border-radius:4px; font-size:.8rem; }
     .workspace-view-period.is-break { background:#fff4d6; border-style:dashed; }
     .workspace-manager-actions { display:flex; justify-content:flex-end; margin-top:1rem; }
+    .workspace-section { scroll-margin-top:1rem; margin-top:1.5rem; }
+    .workspace-section-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:.8rem; }
+    .workspace-section-head h2 { margin:0; font-size:1.15rem; }
+    .workspace-table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+    .workspace-table { width:100%; border-collapse:collapse; min-width:720px; }
+    .workspace-table th, .workspace-table td { padding:.65rem .75rem; border-bottom:1px solid var(--border); text-align:left; vertical-align:middle; }
+    .workspace-table th { color:var(--muted); background:var(--surface-alt); font-size:.78rem; text-transform:uppercase; }
+    .workspace-table tr:last-child td { border-bottom:0; }
+    .workspace-table input, .workspace-table select { min-height:36px; padding:.4rem .55rem; border:1px solid var(--border); border-radius:4px; background:var(--surface-alt); color:var(--text); }
+    .workspace-panel { padding:1rem; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+    .workspace-status { min-height:1.4rem; margin:.5rem 0; color:var(--muted); }
+    .workspace-status.error { color:#b91c1c; }
+    .workspace-status.success { color:#047857; }
     @media (max-width:680px) {
         .workspace-stats { grid-template-columns:1fr; }
         .workspace-slot { grid-template-columns:auto minmax(0,1fr); }
         .workspace-slot select { grid-column:2; }
         .workspace-item-actions { width:100%; }
         .workspace-steps li { font-size:.74rem; }
+        .workspace-table-wrap { border-radius:0; }
     }
 </style>
 {% endblock %}
@@ -348,7 +362,7 @@
     <div class="workspace-actions">
         <button type="button" class="btn-secondary btn-lg" data-open-manager="calendar">Manage Academic Calendar</button>
         <button type="button" class="btn-secondary btn-lg" data-open-manager="holidays">Manage Holidays</button>
-        <button type="button" class="btn-primary btn-lg" id="openTimetableWizard">+ Create New Timetable</button>
+        <button type="button" class="btn-primary btn-lg" id="openTimetableWizard">+ Create timetable</button>
     </div>
 </div>
 
@@ -359,10 +373,11 @@
         <div class="workspace-stat"><strong>{{ unassigned_class_count }}</strong><span>Classes still to assign</span></div>
     </div>
     <div class="workspace-hero">
-        <div><h2>Schedules</h2><p>Review each timetable and continue setup where you left off.</p></div>
-        <nav class="workspace-actions" aria-label="Timetable actions">
-            <a class="btn-secondary" href="{% url 'timetable_assignments' schema_name=tenant.schema_name %}">Assign to classes</a>
-            <a class="btn-secondary" href="{% url 'timetable_assign_teachers' schema_name=tenant.schema_name %}">Assign teachers</a>
+        <div><h2>Schedules</h2><p>Review weekly patterns, class allocations, and teacher coverage from this workspace.</p></div>
+        <nav class="workspace-actions" aria-label="Timetable sections">
+            <a class="btn-secondary" href="#class-assignments">Class allocations</a>
+            <a class="btn-secondary" href="#teacher-assignments">Subject &amp; teacher slots</a>
+            <a class="btn-secondary" href="#daily-cover">Today's cover</a>
         </nav>
     </div>
 
@@ -381,8 +396,7 @@
                     <details class="workspace-menu">
                         <summary aria-label="More actions">⋮</summary>
                         <div class="workspace-menu-items">
-                            <a href="{% url 'timetable_assignments' schema_name=tenant.schema_name %}">Manage class assignments</a>
-                            <a href="{% url 'timetable_assign_teachers' schema_name=tenant.schema_name %}">Manage teacher assignments</a>
+                            <button type="button" data-edit-timetable="{{ timetable.id }}">Edit timetable</button>
                             <button class="danger" type="button" data-delete-timetable="{{ timetable.id }}" data-timetable-title="{{ timetable.title|escape }}">Delete timetable</button>
                         </div>
                     </details>
@@ -415,9 +429,141 @@
     {% endif %}
 </section>
 
+<section class="workspace-section" id="class-assignments" aria-labelledby="classAssignmentsTitle">
+    <div class="workspace-section-head">
+        <div><h2 id="classAssignmentsTitle">Class timetable allocations</h2><p class="text-muted">Assign a saved weekly pattern to a class or remove an outdated allocation.</p></div>
+        <button type="button" class="btn-primary" id="openClassAssignment">Assign timetable</button>
+    </div>
+    <div class="workspace-table-wrap">
+        <table class="workspace-table">
+            <thead><tr><th>Class</th><th>Assigned timetable</th><th>Schedule group</th><th>Assigned</th><th>Action</th></tr></thead>
+            <tbody>
+                {% for row in class_assignment_rows %}
+                    {% if row.assignments %}
+                        {% for assignment in row.assignments %}
+                        <tr>
+                            {% if forloop.first %}<td rowspan="{{ row.assignments|length }}"><strong>{{ row.display_name }}</strong></td>{% endif %}
+                            <td>{{ assignment.timetable.title }}</td>
+                            <td>{{ assignment.timetable.label.name }}</td>
+                            <td>{{ assignment.assigned_at|date:"Y-m-d" }}</td>
+                            <td>
+                                <form method="post" action="{% url 'api_unassign_timetable' schema_name=tenant.schema_name %}" data-confirm="Remove this timetable from {{ row.display_name|escape }}?" data-confirm-title="Remove class timetable" data-confirm-danger="true" data-confirm-label="Remove">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="assignment_id" value="{{ assignment.id }}">
+                                    <button type="submit" class="btn-danger btn-sm">Unassign</button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr><td><strong>{{ row.display_name }}</strong></td><td colspan="3" class="text-muted">No timetable assigned</td><td><button type="button" class="btn-secondary btn-sm open-class-assignment" data-class-id="{{ row.school_class.id }}">Assign</button></td></tr>
+                    {% endif %}
+                {% empty %}
+                    <tr><td colspan="5" class="text-muted">No active classes found.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="workspace-section" id="teacher-assignments" aria-labelledby="teacherAssignmentsTitle">
+    <div class="workspace-section-head">
+        <div><h2 id="teacherAssignmentsTitle">Subject &amp; teacher allocation</h2><p class="text-muted">Select a class to allocate its active class subjects to actual timetable slots.</p></div>
+        <button type="button" class="btn-secondary" id="openTeacherAssignment">Manage teacher slots</button>
+    </div>
+    <div class="workspace-table-wrap">
+        <table class="workspace-table">
+            <thead><tr><th>Class</th><th>Schedule group</th><th>Assigned lessons</th><th>Coverage</th><th>Action</th></tr></thead>
+            <tbody>
+                {% for row in teacher_class_rows %}
+                <tr>
+                    <td><strong>{{ row.class_display_name }}</strong></td>
+                    <td>{{ row.display_label }}</td>
+                    <td>{{ row.assigned_count }} / {{ row.total_periods }}</td>
+                    <td>{% if row.total_periods and row.assigned_count >= row.total_periods %}<span class="tag" style="color:#047857;">Complete</span>{% else %}<span class="tag">{{ row.total_periods|yesno:"In progress,No slots" }}</span>{% endif %}</td>
+                    <td><button type="button" class="btn-secondary btn-sm open-teacher-assignment" data-class-id="{{ row.class_id }}">Manage</button></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="text-muted">Assign a timetable to a class before allocating subjects and teachers.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if classes_without_timetable %}
+    <p class="text-muted" style="margin:.75rem 0 0;">{{ classes_without_timetable|length }} class{{ classes_without_timetable|length|pluralize }} still need a timetable allocation.</p>
+    {% endif %}
+</section>
+
+<section class="workspace-section" id="daily-cover" aria-labelledby="dailyCoverTitle">
+    <div class="workspace-section-head">
+        <div><h2 id="dailyCoverTitle">Today's teacher absence cover</h2><p class="text-muted" id="coverMeta">Loading approved leave and scheduled classes…</p></div>
+        <button type="button" class="btn-secondary" id="showCoverRecords">Substitute history</button>
+    </div>
+    <div class="workspace-panel" id="coverPanel"><p class="workspace-status">Loading today's scheduled cover requirements…</p></div>
+</section>
+
 {{ timetable_dashboard_data|json_script:"timetable-dashboard-data" }}
 {{ slots_by_label_data|json_script:"timetable-slots-data" }}
 {{ class_assignment_options|json_script:"timetable-classes-data" }}
+
+<div class="workspace-overlay" id="classAssignmentOverlay" aria-hidden="true">
+    <section class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="classAssignmentHeading">
+        <div class="workspace-dialog-head">
+            <div><h2 id="classAssignmentHeading">Assign a timetable to a class</h2><p>Classes can use multiple patterns only when those patterns share the same schedule group.</p></div>
+            <button type="button" class="workspace-close" data-close-class-assignment aria-label="Close">×</button>
+        </div>
+        <form method="post" action="{% url 'api_assign_timetable' schema_name=tenant.schema_name %}" id="classAssignmentForm">
+            {% csrf_token %}
+            <div class="workspace-field"><label for="classAssignmentClass">Class</label>
+                <select id="classAssignmentClass" name="class_id" required>
+                    <option value="">Choose a class</option>
+                    {% for row in class_assignment_rows %}<option value="{{ row.school_class.id }}">{{ row.display_name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="workspace-field"><label for="classAssignmentTimetable">Timetable</label>
+                <select id="classAssignmentTimetable" name="timetable_id" required disabled><option value="">Choose a class first</option></select>
+                <small class="text-muted" id="classAssignmentHint"></small>
+            </div>
+            <p class="workspace-status" id="classAssignmentStatus" role="status"></p>
+            <div class="workspace-wizard-actions">
+                <button type="button" data-close-class-assignment>Cancel</button>
+                <button type="submit" class="primary" id="classAssignmentSubmit" disabled>Assign timetable</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<div class="workspace-overlay" id="teacherAssignmentOverlay" aria-hidden="true">
+    <section class="workspace-dialog wide" role="dialog" aria-modal="true" aria-labelledby="teacherAssignmentHeading">
+        <div class="workspace-dialog-head">
+            <div><h2 id="teacherAssignmentHeading">Subject &amp; teacher slots</h2><p>Teacher is taken from the class-subject assignment. Breaks and empty slots remain unassigned.</p></div>
+            <button type="button" class="workspace-close" data-close-teacher-assignment aria-label="Close">×</button>
+        </div>
+        <div class="workspace-field"><label for="teacherAssignmentClass">Class</label>
+            <select id="teacherAssignmentClass">
+                <option value="">Choose a class</option>
+                {% for row in teacher_class_rows %}<option value="{{ row.class_id }}">{{ row.class_display_name }}</option>{% endfor %}
+            </select>
+        </div>
+        <p class="workspace-status" id="teacherAssignmentStatus" role="status" aria-live="polite"></p>
+        <div class="workspace-table-wrap" id="teacherAssignmentGrid"><p class="text-muted" style="padding:1rem;">Select a class to load its weekly slots.</p></div>
+        <div class="workspace-wizard-actions">
+            <button type="button" data-close-teacher-assignment>Close</button>
+            <button type="button" class="primary" id="saveTeacherAssignments" disabled>Save weekly allocations</button>
+        </div>
+    </section>
+</div>
+
+<div class="workspace-overlay" id="coverRecordsOverlay" aria-hidden="true">
+    <section class="workspace-dialog wide" role="dialog" aria-modal="true" aria-labelledby="coverRecordsHeading">
+        <div class="workspace-dialog-head">
+            <div><h2 id="coverRecordsHeading">Substitute history</h2><p>Date-specific cover never changes the regular weekly teacher allocation.</p></div>
+            <button type="button" class="workspace-close" data-close-cover-records aria-label="Close">×</button>
+        </div>
+        <div class="workspace-table-wrap" id="coverRecordsBody"><p class="text-muted" style="padding:1rem;">Loading records…</p></div>
+        <div class="workspace-manager-actions"><button type="button" class="btn-secondary" data-close-cover-records>Close</button></div>
+    </section>
+</div>
 
 <div class="workspace-overlay" id="timetableWizard" aria-hidden="true">
     <section class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
@@ -2770,5 +2916,428 @@
         })();
         // ===== END EDIT_TIMING_v1 =====
     });
+</script>
+<script>
+(function () {
+    'use strict';
+
+    const schema = '{{ tenant.schema_name|escapejs }}';
+    const classAssignmentUrl = "{% url 'api_class_available_timetables' schema_name=tenant.schema_name class_id=0 %}".replace('/0/', '/__CLASS_ID__/');
+    const teacherGridUrl = "{% url 'api_get_teacher_assignments' schema_name=tenant.schema_name class_id=0 %}".replace('/0/', '/__CLASS_ID__/');
+    const teacherSaveUrl = "{% url 'api_save_teacher_assignments' schema_name=tenant.schema_name class_id=0 %}".replace('/0/', '/__CLASS_ID__/');
+    const apiUrls = {
+        todaysLeave: "{% url 'api_timetable_todays_leave' schema_name=tenant.schema_name %}",
+        createSubstitute: "{% url 'api_timetable_substitute_create' schema_name=tenant.schema_name %}",
+        deleteSubstitute: "{% url 'api_timetable_substitute_delete' schema_name=tenant.schema_name %}",
+        substituteRecords: "{% url 'api_timetable_substitute_records' schema_name=tenant.schema_name %}"
+    };
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content ||
+        document.cookie.split('; ').find((entry) => entry.startsWith('csrftoken='))?.split('=').slice(1).join('=') || '';
+    const escapeHtml = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[char]));
+
+    function setOverlay(overlay, open) {
+        overlay.classList.toggle('active', open);
+        overlay.setAttribute('aria-hidden', open ? 'false' : 'true');
+    }
+
+    const assignmentOverlay = document.getElementById('classAssignmentOverlay');
+    const assignmentClass = document.getElementById('classAssignmentClass');
+    const assignmentTimetable = document.getElementById('classAssignmentTimetable');
+    const assignmentHint = document.getElementById('classAssignmentHint');
+    const assignmentStatus = document.getElementById('classAssignmentStatus');
+    const assignmentSubmit = document.getElementById('classAssignmentSubmit');
+
+    function openClassAssignment(classId) {
+        assignmentClass.value = classId || '';
+        assignmentTimetable.innerHTML = '<option value="">Choose a class first</option>';
+        assignmentTimetable.disabled = true;
+        assignmentSubmit.disabled = true;
+        assignmentHint.textContent = '';
+        assignmentStatus.textContent = '';
+        setOverlay(assignmentOverlay, true);
+        if (classId) loadAvailableTimetables();
+    }
+
+    async function loadAvailableTimetables() {
+        const classId = assignmentClass.value;
+        assignmentTimetable.innerHTML = '<option value="">Loading…</option>';
+        assignmentTimetable.disabled = true;
+        assignmentSubmit.disabled = true;
+        assignmentHint.textContent = '';
+        if (!classId) {
+            assignmentTimetable.innerHTML = '<option value="">Choose a class first</option>';
+            return;
+        }
+        try {
+            const response = await fetch(classAssignmentUrl.replace('__CLASS_ID__', encodeURIComponent(classId)), {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin'
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load eligible timetables.');
+            assignmentTimetable.innerHTML = '<option value="">Choose a timetable</option>';
+            data.timetables.forEach((timetable) => {
+                const option = document.createElement('option');
+                option.value = timetable.id;
+                option.textContent = `${timetable.title}${timetable.label ? ` · ${timetable.label}` : ''}`;
+                assignmentTimetable.appendChild(option);
+            });
+            assignmentTimetable.disabled = data.timetables.length === 0;
+            assignmentHint.textContent = data.has_assignments
+                ? `This class already uses ${data.label_name}; only patterns in that schedule group can be added.`
+                : 'No schedule assigned yet. Any schedule group is available.';
+            if (data.timetables.length === 0) assignmentHint.textContent += ' Create a timetable first or review existing allocations.';
+        } catch (error) {
+            assignmentTimetable.innerHTML = '<option value="">Unable to load timetables</option>';
+            assignmentStatus.textContent = error.message;
+            assignmentStatus.classList.add('error');
+        }
+    }
+
+    document.getElementById('openClassAssignment').addEventListener('click', () => openClassAssignment(''));
+    document.querySelectorAll('.open-class-assignment').forEach((button) => {
+        button.addEventListener('click', () => openClassAssignment(button.dataset.classId));
+    });
+    document.querySelectorAll('[data-close-class-assignment]').forEach((button) => {
+        button.addEventListener('click', () => setOverlay(assignmentOverlay, false));
+    });
+    assignmentOverlay.addEventListener('click', (event) => {
+        if (event.target === assignmentOverlay) setOverlay(assignmentOverlay, false);
+    });
+    assignmentClass.addEventListener('change', loadAvailableTimetables);
+    assignmentTimetable.addEventListener('change', () => {
+        assignmentSubmit.disabled = !assignmentTimetable.value;
+    });
+    document.getElementById('classAssignmentForm').addEventListener('submit', (event) => {
+        if (!assignmentClass.value || !assignmentTimetable.value) {
+            event.preventDefault();
+            assignmentStatus.textContent = 'Choose both a class and timetable.';
+            assignmentStatus.classList.add('error');
+        }
+    });
+
+    const teacherOverlay = document.getElementById('teacherAssignmentOverlay');
+    const teacherClass = document.getElementById('teacherAssignmentClass');
+    const teacherGrid = document.getElementById('teacherAssignmentGrid');
+    const teacherStatus = document.getElementById('teacherAssignmentStatus');
+    const teacherSave = document.getElementById('saveTeacherAssignments');
+    let teacherData = null;
+
+    function setTeacherStatus(message, kind) {
+        teacherStatus.textContent = message || '';
+        teacherStatus.classList.toggle('error', kind === 'error');
+        teacherStatus.classList.toggle('success', kind === 'success');
+    }
+
+    function openTeacherAssignment(classId) {
+        teacherClass.value = classId || '';
+        teacherGrid.innerHTML = '<p class="text-muted" style="padding:1rem;">Select a class to load its weekly slots.</p>';
+        teacherSave.disabled = true;
+        setTeacherStatus('', '');
+        setOverlay(teacherOverlay, true);
+        if (classId) loadTeacherGrid();
+    }
+
+    function renderTeacherGrid(data) {
+        const subjects = data.subjects || [];
+        const existing = data.existing || {};
+        const tableWrap = document.createElement('div');
+        if (!data.timetable_days || !data.timetable_days.length) {
+            tableWrap.innerHTML = '<p class="workspace-status error" style="padding:1rem;">The selected class has no timetable slots.</p>';
+            teacherGrid.replaceChildren(tableWrap);
+            return 0;
+        }
+        const table = document.createElement('table');
+        table.className = 'workspace-table';
+        table.innerHTML = '<thead><tr><th>Day / Period</th><th>Time</th><th>Subject · assigned teacher</th></tr></thead>';
+        const body = document.createElement('tbody');
+        let slotCount = 0;
+        data.timetable_days.forEach((day) => {
+            (day.periods || []).forEach((period) => {
+                const row = document.createElement('tr');
+                const dayCell = document.createElement('td');
+                const timeCell = document.createElement('td');
+                const subjectCell = document.createElement('td');
+                if (period.is_break) {
+                    dayCell.textContent = `${day.day_label} · Break`;
+                    timeCell.textContent = `${period.start}–${period.end}`;
+                    subjectCell.textContent = 'Break';
+                } else {
+                    slotCount += 1;
+                    const key = `${day.day_of_week}|${period.order}`;
+                    dayCell.textContent = `${day.day_label} · Period ${period.order}`;
+                    timeCell.textContent = `${period.start}–${period.end}`;
+                    const select = document.createElement('select');
+                    select.dataset.day = day.day_of_week;
+                    select.dataset.order = period.order;
+                    select.setAttribute('aria-label', `${day.day_label}, period ${period.order} subject`);
+                    const empty = document.createElement('option');
+                    empty.value = '';
+                    empty.textContent = 'Unassigned';
+                    select.appendChild(empty);
+                    subjects.forEach((subject) => {
+                        const option = document.createElement('option');
+                        option.value = subject.subject_id;
+                        option.textContent = `${subject.subject_name} — ${subject.teacher_name}`;
+                        select.appendChild(option);
+                    });
+                    select.value = existing[key]?.subject_id || '';
+                    subjectCell.appendChild(select);
+                }
+                row.append(dayCell, timeCell, subjectCell);
+                body.appendChild(row);
+            });
+        });
+        table.appendChild(body);
+        tableWrap.appendChild(table);
+        teacherGrid.replaceChildren(tableWrap);
+        return slotCount;
+    }
+
+    async function loadTeacherGrid() {
+        const classId = teacherClass.value;
+        teacherData = null;
+        teacherSave.disabled = true;
+        if (!classId) {
+            teacherGrid.innerHTML = '<p class="text-muted" style="padding:1rem;">Select a class to load its weekly slots.</p>';
+            return;
+        }
+        teacherGrid.innerHTML = '<p class="workspace-status" style="padding:1rem;">Loading class timetable…</p>';
+        setTeacherStatus('', '');
+        try {
+            const response = await fetch(teacherGridUrl.replace('__CLASS_ID__', encodeURIComponent(classId)), {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin'
+            });
+            const data = await response.json();
+            if (!response.ok || !data.has_timetable) throw new Error(data.error || 'This class has no timetable assigned.');
+            teacherData = data;
+            const count = renderTeacherGrid(data);
+            if (count === 0) throw new Error('No lesson slots are available to allocate.');
+            if (!data.subjects.length) setTeacherStatus('No active subject/teacher pairs are linked to this class. Set them up in Classes & Subjects first.', 'error');
+            teacherSave.disabled = false;
+        } catch (error) {
+            teacherGrid.innerHTML = `<p class="workspace-status error" style="padding:1rem;">${escapeHtml(error.message)}</p>`;
+            setTeacherStatus(error.message, 'error');
+        }
+    }
+
+    document.getElementById('openTeacherAssignment').addEventListener('click', () => openTeacherAssignment(''));
+    document.querySelectorAll('.open-teacher-assignment').forEach((button) => {
+        button.addEventListener('click', () => openTeacherAssignment(button.dataset.classId));
+    });
+    document.querySelectorAll('[data-close-teacher-assignment]').forEach((button) => {
+        button.addEventListener('click', () => setOverlay(teacherOverlay, false));
+    });
+    teacherOverlay.addEventListener('click', (event) => {
+        if (event.target === teacherOverlay) setOverlay(teacherOverlay, false);
+    });
+    teacherClass.addEventListener('change', loadTeacherGrid);
+    teacherSave.addEventListener('click', async () => {
+        if (!teacherData || !teacherClass.value) return;
+        teacherSave.disabled = true;
+        setTeacherStatus('Saving allocations…', '');
+        const assignments = Array.from(teacherGrid.querySelectorAll('select[data-day]')).map((select) => ({
+            day: Number(select.dataset.day),
+            order: Number(select.dataset.order),
+            subject_id: select.value || null
+        }));
+        try {
+            const response = await fetch(teacherSaveUrl.replace('__CLASS_ID__', encodeURIComponent(teacherClass.value)), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': decodeURIComponent(csrf),
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                credentials: 'same-origin',
+                body: JSON.stringify({
+                    assignments,
+                    timetable_updated_at: teacherData.timetable_updated_at,
+                    allow_empty: true
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || `Save failed (${response.status}).`);
+            setTeacherStatus(`Saved ${data.saved} lesson allocation(s); cleared ${data.removed} slot(s).`, 'success');
+            window.setTimeout(() => window.location.reload(), 700);
+        } catch (error) {
+            setTeacherStatus(error.message, 'error');
+            teacherSave.disabled = false;
+        }
+    });
+
+    const coverPanel = document.getElementById('coverPanel');
+    const coverMeta = document.getElementById('coverMeta');
+    const recordsOverlay = document.getElementById('coverRecordsOverlay');
+    const recordsBody = document.getElementById('coverRecordsBody');
+
+    async function loadTodaysCover() {
+        coverPanel.innerHTML = '<p class="workspace-status">Loading today’s scheduled cover requirements…</p>';
+        try {
+            const response = await fetch(apiUrls.todaysLeave, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'Could not load approved leave.');
+            coverMeta.textContent = `${data.day_name} · ${data.date} · ${data.on_leave_count} scheduled teacher(s) on leave`;
+            if (data.is_holiday) {
+                coverPanel.innerHTML = `<p class="workspace-status">${escapeHtml(data.holiday_reason || 'Today is a holiday; no cover is required.')}</p>`;
+                return;
+            }
+            const rows = data.assignments || [];
+            if (!rows.length) {
+                coverPanel.innerHTML = '<p class="workspace-status success">No scheduled classes need substitute cover today.</p>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.className = 'workspace-table';
+            table.innerHTML = '<thead><tr><th>Period</th><th>Absent teacher</th><th>Class / subject</th><th>Cover teacher</th><th>Action</th></tr></thead>';
+            const body = document.createElement('tbody');
+            rows.forEach((item) => {
+                const row = document.createElement('tr');
+                const details = document.createElement('td');
+                details.textContent = `P${item.period_order}`;
+                const absent = document.createElement('td');
+                absent.textContent = `${item.absent_teacher_name} · ${item.leave_start}–${item.leave_end}`;
+                const course = document.createElement('td');
+                course.textContent = `${item.class_display} · ${item.subject_name || 'No subject'}`;
+                const cover = document.createElement('td');
+                const action = document.createElement('td');
+                if (item.existing_substitute) {
+                    cover.textContent = item.existing_substitute.teacher_name;
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'btn-danger btn-sm';
+                    remove.textContent = 'Remove cover';
+                    remove.addEventListener('click', () => removeSubstitute(item.existing_substitute.id));
+                    action.appendChild(remove);
+                } else if (item.free_teachers.length) {
+                    const select = document.createElement('select');
+                    select.setAttribute('aria-label', `Cover for ${item.class_display} period ${item.period_order}`);
+                    const placeholder = document.createElement('option');
+                    placeholder.value = '';
+                    placeholder.textContent = 'Choose available teacher';
+                    select.appendChild(placeholder);
+                    item.free_teachers.forEach((teacher) => {
+                        const option = document.createElement('option');
+                        option.value = teacher.id;
+                        option.textContent = `${teacher.name}${teacher.job_title ? ` · ${teacher.job_title}` : ''}`;
+                        select.appendChild(option);
+                    });
+                    cover.appendChild(select);
+                    const assign = document.createElement('button');
+                    assign.type = 'button';
+                    assign.className = 'btn-primary btn-sm';
+                    assign.textContent = 'Assign';
+                    assign.addEventListener('click', () => {
+                        if (!select.value) {
+                            coverMeta.textContent = 'Choose a free teacher before assigning cover.';
+                            return;
+                        }
+                        createSubstitute(item, select.value);
+                    });
+                    action.appendChild(assign);
+                } else {
+                    cover.textContent = 'No free teacher';
+                }
+                row.append(details, absent, course, cover, action);
+                body.appendChild(row);
+            });
+            table.appendChild(body);
+            const wrap = document.createElement('div');
+            wrap.className = 'workspace-table-wrap';
+            wrap.appendChild(table);
+            coverPanel.replaceChildren(wrap);
+        } catch (error) {
+            coverPanel.innerHTML = `<p class="workspace-status error">${escapeHtml(error.message)}</p>`;
+            coverMeta.textContent = 'Could not load today’s cover status.';
+        }
+    }
+
+    async function createSubstitute(item, substituteTeacherId) {
+        try {
+            const response = await fetch(apiUrls.createSubstitute, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': decodeURIComponent(csrf), 'X-Requested-With': 'XMLHttpRequest' },
+                body: JSON.stringify({
+                    absent_teacher_id: item.absent_teacher_id,
+                    substitute_teacher_id: substituteTeacherId,
+                    class_id: item.class_id,
+                    subject_id: item.subject_id,
+                    period_order: item.period_order
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'Could not assign cover.');
+            await loadTodaysCover();
+        } catch (error) {
+            coverMeta.textContent = error.message;
+        }
+    }
+
+    async function removeSubstitute(id) {
+        if (!window.confirm('Remove this substitute assignment?')) return;
+        try {
+            const response = await fetch(apiUrls.deleteSubstitute, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': decodeURIComponent(csrf), 'X-Requested-With': 'XMLHttpRequest' },
+                body: JSON.stringify({ id })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'Could not remove cover.');
+            await loadTodaysCover();
+        } catch (error) {
+            coverMeta.textContent = error.message;
+        }
+    }
+
+    async function loadSubstituteRecords() {
+        recordsBody.innerHTML = '<p class="workspace-status" style="padding:1rem;">Loading records…</p>';
+        setOverlay(recordsOverlay, true);
+        try {
+            const response = await fetch(apiUrls.substituteRecords, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'Could not load substitute history.');
+            if (!data.records.length) {
+                recordsBody.innerHTML = '<p class="workspace-status" style="padding:1rem;">No substitute records yet.</p>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.className = 'workspace-table';
+            table.innerHTML = '<thead><tr><th>Date</th><th>Period</th><th>Class / subject</th><th>Absent teacher</th><th>Cover teacher</th><th>Reason</th></tr></thead>';
+            const body = document.createElement('tbody');
+            data.records.forEach((record) => {
+                const row = document.createElement('tr');
+                [record.date, `P${record.period_order}`, `${record.class_name} · ${record.subject_name || '—'}`, record.absent_teacher_name, record.substitute_teacher_name, record.reason || '—'].forEach((value) => {
+                    const cell = document.createElement('td');
+                    cell.textContent = value;
+                    row.appendChild(cell);
+                });
+                body.appendChild(row);
+            });
+            table.appendChild(body);
+            const wrap = document.createElement('div');
+            wrap.className = 'workspace-table-wrap';
+            wrap.appendChild(table);
+            recordsBody.replaceChildren(wrap);
+        } catch (error) {
+            recordsBody.innerHTML = `<p class="workspace-status error" style="padding:1rem;">${escapeHtml(error.message)}</p>`;
+        }
+    }
+
+    document.getElementById('showCoverRecords').addEventListener('click', loadSubstituteRecords);
+    document.querySelectorAll('[data-close-cover-records]').forEach((button) => button.addEventListener('click', () => setOverlay(recordsOverlay, false)));
+    recordsOverlay.addEventListener('click', (event) => {
+        if (event.target === recordsOverlay) setOverlay(recordsOverlay, false);
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            [assignmentOverlay, teacherOverlay, recordsOverlay].forEach((overlay) => setOverlay(overlay, false));
+        }
+    });
+
+    loadTodaysCover();
+})();
 </script>
 {% endblock %}

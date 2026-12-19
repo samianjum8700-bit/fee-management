@@ -39,10 +39,9 @@ from .wing_class_detailed import wing_class_detailed_view, class_detailed_view  
 from .single_class_detailed import *  # noqa: F401,F403
 from .single_class_detailed import single_class_detailed_view  # noqa: F401
 
-# --- Timetable Assignments — added by add_timetable_assignments ---
+# --- Timetable allocation APIs ---
 from .timetable_assignments import *  # noqa: F401,F403
 from .timetable_assignments import (  # noqa: F401
-    timetable_assignments,
     api_assign_timetable,
     api_unassign_timetable,
 )
@@ -54,10 +53,9 @@ from .class_staff import (  # noqa: F401
     api_assign_subject_teacher as api_class_assign_subject_teacher,
 )
 
-# --- Assign Periods to Teachers — added by ASSIGN_TEACHERS_v1 ---
+# --- Teacher slot assignment and cover APIs ---
 from .assign_teachers import *  # noqa: F401,F403
 from .assign_teachers import (  # noqa: F401
-    timetable_assign_teachers,
     api_get_teacher_assignments,
     api_save_teacher_assignments,
     api_get_todays_leave,

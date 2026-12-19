@@ -170,10 +170,12 @@ class CentralTimetableWorkspaceTests(TimetableAPITestBase):
         response = self.client.get(self.url("timetable/"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Create New Timetable")
+        self.assertContains(response, "Create timetable")
         self.assertContains(response, "Senior Morning")
         self.assertContains(response, "Preview timetable")
-        self.assertContains(response, "Assign teachers")
+        self.assertContains(response, "Subject &amp; teacher slots")
+        self.assertContains(response, "Today's teacher absence cover")
+        self.assertContains(response, "Class timetable allocations")
         self.assertEqual(len(response.context["timetable_cards"]), 1)
         self.assertEqual(response.context["timetable_cards"][0]["period_count"], 2)
 
@@ -970,14 +972,16 @@ class MultiTimetableRenderTests(TimetableAPITestBase):
             )
 
         response = self.client.get(self.url("timetable/assign/"))
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(len(response.context["assignments"]), 2)
+        self.assertRedirects(response, self.url("timetable/"))
+        central_response = self.client.get(self.url("timetable/"))
+        self.assertEqual(central_response.status_code, 200, central_response.content)
+        self.assertEqual(len(central_response.context["class_assignment_rows"][0]["assignments"]), 2)
         titles = sorted(
-            a.timetable.title for a in response.context["assignments"]
+            assignment.timetable.title
+            for assignment in central_response.context["class_assignment_rows"][0]["assignments"]
         )
         self.assertEqual(titles, ["Senior-A", "Senior-B"])
 
     def test_page_renders_with_no_assignments(self):
         response = self.client.get(self.url("timetable/assign/"))
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(list(response.context["assignments"]), [])
+        self.assertRedirects(response, self.url("timetable/"))

@@ -1,120 +1,80 @@
-# Timetable and periods
+# Timetable workspace
 
-## Overview
+Manage the school's recurring weekly schedule from **Time-Table** in the
+sidebar. Calendar slots, reusable timetable patterns, class allocations,
+subject/teacher assignments, holidays, and date-specific substitute cover are
+available on the same workspace at `/portal/<schema_name>/timetable/`.
 
-Build a timetable in three stages: set the academic calendar and day slots, create a reusable periods timetable, assign it to classes, and then place subjects/teachers into the period slots. Setting holidays and vacations here also helps AXIS decide when attendance should not be marked.
+Older Periods, Assign to Classes, and Assign to Teachers links redirect to
+this workspace. Timetable APIs remain separate endpoints for the page's
+validated save operations.
 
-## Step 1: Set the academic calendar
+## Set up the weekly schedule
 
-1. Open **Time-Table**.
-2. Review the school's working days and school start/end times.
-3. Use the day-schedule table to add a slot for each day/shift you need. Choose the reusable label, start time, end time, number of periods, and period duration.
-4. If the day has a break, set where it falls and how long it lasts.
-5. Use **Manage Labels** to create labels such as `Morning` or `Senior`. Use **Edit Timing** to batch-adjust times for a label when needed.
-6. Review the table and the save status before leaving the page. Calendar edits are saved automatically.
+1. Use **Manage Academic Calendar** to add the school's schedule groups and
+   day timings. Each day can have its own start/end time, lesson count, and
+   duration.
+2. Select **Create timetable**, give the pattern a clear name and group, pick
+   its days, and set a break where needed.
+3. Review the timetable preview, then save. Use **Edit** on a saved pattern to
+   update it; calendar changes can also reconcile affected timetable days.
+4. In **Class timetable allocations**, assign a saved pattern to a class. A
+   class may use multiple patterns only when they share the same schedule
+   group. Remove an allocation from the same table.
+5. In **Subject & teacher allocation**, select a class and assign its active
+   class-subject/teacher pairs to weekly lesson slots. Empty slots are allowed
+   while a timetable is being prepared; the page shows the assigned count.
+6. Use **Today's teacher absence cover** to assign an available active teacher
+   to an approved-leave teacher's scheduled lessons. These fixtures apply to
+   today only. **Substitute history** shows previous cover records.
 
-!!! warning "Calendar changes affect saved timetables"
-    Changing or removing a day slot can alter existing periods timetables. The screen warns that time changes can remove a day from affected timetables and period-count changes can recalculate its periods. Review all affected classes after changing the calendar.
+## Scheduling rules
 
-## Step 2: Create a periods timetable
+- One class can have only one subject assignment per day/period slot.
+- A subject must be assigned to that class and have an active teacher before
+  it can be placed in the weekly grid.
+- The server rejects malformed/duplicate slots and assignments outside the
+  class's saved timetable.
+- Teacher conflicts are checked by actual timetable clock-time overlap, not
+  only by matching period numbers. The server rechecks conflicts on save.
+- Breaks are not lesson slots and cannot receive a subject/teacher.
+- An approved teacher absence and the substitute's availability are verified
+  before a date-specific cover assignment is saved.
+- Holiday and vacation dates continue to inform attendance and leave
+  workflows; they do not erase the recurring weekly timetable.
 
-1. Open **Periods** from the Time-Table menu.
-2. Choose **Create New Timetable**.
-3. Give the timetable a clear title and select its schedule label.
-4. Choose the school days/slots and review the generated start/end times and period count.
-5. Set the break position and duration if needed.
-6. Save the timetable and review its displayed weekly grid.
+## What this system does not generate
 
-A saved timetable is a reusable pattern; it is not assigned to a class until you complete the next step.
+This workspace is a manually managed weekly timetable and conflict-checker;
+it is not an automatic timetable solver. It currently does not model room
+capacity/allocation, weekly subject-frequency targets, teacher preferred
+times, or optimization of teacher gaps. Those are additional planning
+constraints and should not be represented as if the current system enforces
+them.
 
-## Step 3: Assign the timetable to classes
-
-1. Open **Assign to Classes**.
-2. Choose a class and one of the saved periods timetables, then submit the assignment.
-3. Repeat for other classes and review the assignment list.
-4. If a class needs more than one timetable, assign additional patterns only when they use the same schedule label. AXIS does not allow a second timetable with a different label for that class.
-5. To remove one, use its unassign action and confirm the class assignment list afterward.
-
-## Step 4: Assign subjects and teachers to periods
-
-1. Open **Assign to Teachers**.
-2. Choose **Assign Periods to Teachers**, select a class that already has a timetable, and wait for its period grid to load.
-3. For each period, select the subject and teacher. The subject must already be connected to the class and an active teacher in **Classes & Subjects**.
-4. Read any conflict warning. A teacher already assigned at the same day and period in another class is not free for that slot.
-5. Choose **Save Assignments** and confirm the assigned-period count.
-6. Use **See Records** to review date-specific substitute assignments where available.
-
-```text
-Time-Table: calendar + holidays
-             |
-             v
-Periods: create a labelled timetable
-             |
-             v
-Assign to Classes: connect timetable to class
-             |
-             v
-Assign to Teachers: subject + teacher per period
-```
-
-!!! tip "Use clear timetable titles"
-    Include the shift or audience in the title, for example `Junior Morning`. This makes the right pattern easier to choose when assigning it to a class.
+For complex schedules, collect those requirements before adopting an
+automatic solver. FET's input guidance describes the common school-timetabling
+entities (students/classes, teachers, subjects, rooms, activities, and
+constraints) and recommends accurately limiting working days and periods.
+See the [FET FAQ](https://lalescu.ro/liviu/fet/doc/en/faq.html) and
+[FET input instructions](https://lalescu.ro/liviu/fet/doc/en/instructions.html).
 
 ## Holidays and vacations
 
-- **Weekly Holidays:** choose a day and label, such as Saturday or Sunday.
-- **Annual Holidays:** enter the month/day and a name for a recurring date.
-- **Vacations:** enter a name, start date, end date, and optional description.
-
-Check these dates before the school year begins. Attendance pages use the calendar to prevent marking on holidays, and leave quota settings may use weekly holidays when counting working days.
-
-## Desktop and mobile
-
-=== "Desktop"
-
-    Use the separate Time-Table, Periods, Assign to Classes, and Assign to Teachers pages. Wide teacher grids are easier to review on a desktop.
-
-=== "Mobile"
-
-    Mobile navigation can open timetable pages, but editing a calendar grid or assigning many period slots is easier on a larger screen. If a period or teacher column is clipped, rotate the device or continue on desktop.
-
-## Common scenarios
-
-- **Create a new school shift:** Add a new schedule label and day slots, create a timetable using that label, then assign it to matching classes.
-- **Change a teacher for one period:** Update the teacher assignment grid and save. Check the conflict message before choosing a replacement.
-- **A teacher is absent today:** Check the approved leave list and create a date-specific substitute for a free, qualified teacher. This changes that date only; it does not permanently alter the timetable.
-- **School adds a weekly holiday:** Add it under Weekly Holidays and review attendance and leave rules that count working days.
-
-!!! note "Substitutes are date-specific"
-    A substitute covers a scheduled slot for a particular date. It does not replace the normal subject/teacher assignment for future weeks.
-
-## FAQ
-
-### Why is a class missing from Assign to Teachers?
-The class needs an active periods timetable assignment first. Go to **Assign to Classes**, assign a pattern, then return.
-
-### Why is a timetable not available for a class?
-If a class already has an assigned pattern, additional patterns must use the same schedule label. The exact same pattern cannot be assigned twice.
-
-### Why can't I select a teacher for a subject?
-The subject needs an active class assignment and the teacher must be active. Set these up in [Classes and staff](classes-and-staff.md).
-
-### Does changing the calendar update assigned timetables?
-It can adjust existing patterns. Read the warning on the Time-Table page and review affected classes after saving.
-
-### Can I use a timetable as a one-day substitute?
-No. Use the substitute/fixture action on Assign to Teachers for date-specific coverage.
+Use **Manage Holidays** for weekly closures, annual recurring holidays, and
+vacation date ranges. Keep these records current so attendance, leave, and
+same-day substitute workflows do not treat a closed day as a normal school
+day.
 
 ## Troubleshooting
 
-| Problem | What to check |
+| Problem | Check |
 |---|---|
-| No periods are generated | Confirm the academic calendar has active day slots, valid start/end times, a label, and at least one period. |
-| The wrong class schedule appears | Review the class's timetable assignment and label. Avoid assigning patterns from different labels to one class. |
-| A teacher conflict appears | Check the teacher's other class assignments for the same day and period; choose an available teacher or revise the intended slot. |
-| Calendar edit changed an existing pattern | Open Periods and inspect the saved timetable, then review class assignments and teacher slots. |
-| Substitute list is empty | Confirm an approved staff leave covers today and the class has a valid schedule. The replacement must be active, free at that time, and qualified for the subject. |
+| A class is missing from teacher allocation | Assign a timetable to the class first. |
+| No subject is available in a slot | Link an active subject and active teacher to the class in Classes & Subjects. |
+| A teacher conflict is reported | Review both classes' start/end times; two differently numbered periods can still overlap. |
+| A timetable disappears or changes after editing the calendar | Review the affected saved patterns and class allocations after changing day slots. |
+| No substitute is offered | Verify approved leave, an assigned lesson today, and free active staff at that actual time. |
 
-## Related guides
-
-[Classes and staff](classes-and-staff.md) · [Attendance](attendance.md) · [Leave management](leave.md)
+Related: [Classes and staff](classes-and-staff.md) · [Attendance](attendance.md) ·
+[Leave management](leave.md)

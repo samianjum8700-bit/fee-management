@@ -131,12 +131,12 @@ All are tenant-admin wrapped. Owning modules are in parentheses.
 | Path | Name | Purpose |
 |---|---|---|
 | `/portal/<schema_name>/timetable/` | `timetable_management` | Calendar and timetable page (`timetable.py`). |
-| `/portal/<schema_name>/timetable/periods/` | `timetable_periods` | Period/day-schedule setup (`periods.py`). |
-| `/portal/<schema_name>/timetable/assign/` | `timetable_assignments` | Assign saved timetables to classes. |
+| `/portal/<schema_name>/timetable/periods/` | `timetable_periods` | Legacy screen URL; redirects to the central timetable workspace. |
+| `/portal/<schema_name>/timetable/assign/` | `timetable_assignments` | Legacy screen URL; redirects to the central timetable workspace. |
 | `/portal/<schema_name>/timetable/assign/submit/` | `api_assign_timetable` | Add class timetable assignment. |
 | `/portal/<schema_name>/timetable/assign/unassign/` | `api_unassign_timetable` | Remove class timetable assignment. |
 | `/portal/<schema_name>/api/timetable/class/<class_id>/available-timetables/` | `api_class_available_timetables` | Available timetables for a class. |
-| `/portal/<schema_name>/timetable/assign-teachers/` | `timetable_assign_teachers` | Configure teachers per timetable slot. |
+| `/portal/<schema_name>/timetable/assign-teachers/` | `timetable_assign_teachers` | Legacy screen URL; redirects to the central timetable workspace. |
 | `/portal/<schema_name>/api/timetable/teacher-assignments/<class_id>/` | `api_get_teacher_assignments` | Load class teacher grid. |
 | `/portal/<schema_name>/api/timetable/teacher-assignments/<class_id>/save/` | `api_save_teacher_assignments` | Save class teacher grid. |
 | `/portal/<schema_name>/api/timetable/todays-leave/` | `api_timetable_todays_leave` | Teachers currently on leave. |

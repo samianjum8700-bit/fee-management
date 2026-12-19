@@ -23,9 +23,9 @@ from .views.timetable import (
     api_list_labels, api_add_label, api_update_label, api_delete_label,
     api_batch_update_label_times,
 )
-from .views.periods import periods_management, api_update_break, api_add_bunch, api_delete_bunch
+from .views.periods import api_update_break, api_add_bunch, api_delete_bunch
 from .views.timetable_assignments import (
-    timetable_assignments, api_assign_timetable, api_unassign_timetable,
+    api_assign_timetable, api_unassign_timetable,
     api_class_available_timetables,
 )
 from .views.class_staff import (
@@ -33,7 +33,6 @@ from .views.class_staff import (
     api_assign_subject_teacher as api_class_assign_subject_teacher,
 )
 from .views.assign_teachers import (
-    timetable_assign_teachers,
     api_get_teacher_assignments,
     api_save_teacher_assignments,
     api_get_todays_leave,
@@ -239,6 +238,10 @@ def tenant_root_redirect(request, schema_name):
     return redirect(get_school_default_route(tenant), schema_name=schema_name)
 
 
+def timetable_workspace_redirect(request, schema_name):
+    return redirect('timetable_management', schema_name=schema_name)
+
+
 urlpatterns = [
     path('help/cache-manifest.json', help_cache_manifest, name='help_cache_manifest'),
     path('help/sw.js', help_service_worker, name='help_service_worker'),
@@ -398,15 +401,15 @@ urlpatterns = [
 
     # ===== TIME-TABLE MANAGEMENT =====
     path('portal/<slug:schema_name>/timetable/', portal_wrapper(login_required_for_schema(timetable_management)), name='timetable_management'),
-    path('portal/<slug:schema_name>/timetable/periods/', portal_wrapper(login_required_for_schema(periods_management)), name='timetable_periods'),
-    path('portal/<slug:schema_name>/timetable/assign/', portal_wrapper(login_required_for_schema(timetable_assignments)), name='timetable_assignments'),
+    path('portal/<slug:schema_name>/timetable/periods/', portal_wrapper(login_required_for_schema(timetable_workspace_redirect)), name='timetable_periods'),
+    path('portal/<slug:schema_name>/timetable/assign/', portal_wrapper(login_required_for_schema(timetable_workspace_redirect)), name='timetable_assignments'),
     path('portal/<slug:schema_name>/timetable/assign/submit/', portal_wrapper(login_required_for_schema(api_assign_timetable)), name='api_assign_timetable'),
     path('portal/<slug:schema_name>/timetable/assign/unassign/', portal_wrapper(login_required_for_schema(api_unassign_timetable)), name='api_unassign_timetable'),
     # ASSIGN_MULTI_TIMETABLE_V1
     path('portal/<slug:schema_name>/api/timetable/class/<int:class_id>/available-timetables/', portal_wrapper(login_required_for_schema(api_class_available_timetables)), name='api_class_available_timetables'),
     # ===== ASSIGN_TEACHERS_v1 =====
     path('portal/<slug:schema_name>/timetable/assign-teachers/',
-         portal_wrapper(login_required_for_schema(timetable_assign_teachers)),
+         portal_wrapper(login_required_for_schema(timetable_workspace_redirect)),
          name='timetable_assign_teachers'),
     path('portal/<slug:schema_name>/api/timetable/teacher-assignments/<int:class_id>/',
          portal_wrapper(login_required_for_schema(api_get_teacher_assignments)),
