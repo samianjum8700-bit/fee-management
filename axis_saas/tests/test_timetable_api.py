@@ -45,7 +45,7 @@ in ``DATABASE_URL`` (a different PostgreSQL role from your OS user):
 import json
 
 from django.db import IntegrityError, transaction
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django_tenants.utils import schema_context
 
 from axis_saas.models import (
@@ -65,6 +65,60 @@ from axis_saas.models import (
     TimetableRoom,
     TimetableTeacherAvailability,
 )
+from axis_saas.views.timetable_workspace import _solve_timetable_blocks
+
+
+class TimetableGeneratorSolverTests(SimpleTestCase):
+
+    @staticmethod
+    def _block(target_id, class_id, teacher_id, positions):
+        return {
+            'target_id': target_id,
+            'subject_id': target_id,
+            'class_id': class_id,
+            'teacher_id': teacher_id,
+            'lesson_length': 1,
+            'block_number': 0,
+            'domains': [{
+                'position': (day, order),
+                'slots': ((day, order, (interval,)),),
+            } for day, order, interval in positions],
+        }
+
+    def test_solver_finds_an_alternate_slot_to_avoid_teacher_collision(self):
+        blocks = [
+            self._block(1, 1, 9, [
+                (0, 1, (480, 525)),
+                (0, 2, (525, 570)),
+            ]),
+            self._block(2, 2, 9, [
+                (0, 1, (480, 525)),
+            ]),
+        ]
+
+        solved, plan, _, exhausted = _solve_timetable_blocks(blocks)
+
+        self.assertTrue(solved)
+        self.assertFalse(exhausted)
+        self.assertEqual(len(plan), 2)
+        placements = {
+            placement['block']['class_id']: placement['position']
+            for placement in plan
+        }
+        self.assertEqual(placements[1], (0, 2))
+        self.assertEqual(placements[2], (0, 1))
+
+    def test_solver_rejects_an_unavoidable_teacher_collision(self):
+        blocks = [
+            self._block(1, 1, 9, [(0, 1, (480, 525))]),
+            self._block(2, 2, 9, [(0, 1, (480, 525))]),
+        ]
+
+        solved, plan, _, exhausted = _solve_timetable_blocks(blocks)
+
+        self.assertFalse(solved)
+        self.assertFalse(exhausted)
+        self.assertEqual(plan, [])
 
 
 # =====================================================================
@@ -233,6 +287,34 @@ class TimetableWorkspaceBackendTests(TimetableAPITestBase):
 
         self.assertEqual(created.status_code, 200)
         self.assertEqual(duplicate.status_code, 409)
+
+    def test_workspace_pattern_creation_also_creates_the_weekly_calendar(self):
+        with schema_context(self.tenant.schema_name):
+            ScheduleLabel.objects.create(name='Main school')
+
+        response = self._post_json(
+            'api/timetable/periods/bunch/add/',
+            {
+                'title': 'Main school day',
+                'label': 'Main school',
+                'break_duration': 15,
+                'sync_calendar': True,
+                'days': [{
+                    'day': 0,
+                    'start': '08:00',
+                    'end': '12:00',
+                    'periods': 4,
+                    'break_after': 2,
+                }],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        with schema_context(self.tenant.schema_name):
+            schedule = DaySchedule.objects.get(day_of_week=0)
+            self.assertEqual(schedule.label.name, 'Main school')
+            self.assertEqual(schedule.periods, 4)
+            self.assertEqual(schedule.break_after, 2)
 
     def test_weekly_target_must_fit_complete_lesson_blocks(self):
         with schema_context(self.tenant.schema_name):
@@ -455,6 +537,115 @@ class TimetableWorkspaceBackendTests(TimetableAPITestBase):
         self.assertIn('no_active_classes', {
             issue['code'] for issue in response.json()['issues']
         })
+
+    def test_generator_creates_a_conflict_free_draft(self):
+        with schema_context(self.tenant.schema_name):
+            school_class = SchoolClass.objects.create(
+                name='Grade 4',
+                section='A',
+            )
+            teacher = self._make_teacher('Hira', 'Khan')
+            subject = Subject.objects.create(name='English')
+            ClassSubject.objects.create(
+                school_class=school_class,
+                subject=subject,
+                teacher=teacher,
+                weekly_periods=2,
+            )
+            label = ScheduleLabel.objects.create(name='Primary')
+            timetable = PeriodsTimetable.objects.create(
+                title='Primary day',
+                label=label,
+                days=[{
+                    'day_of_week': 0,
+                    'day_label': 'Monday',
+                    'start': '08:00',
+                    'end': '10:00',
+                    'periods_count': 2,
+                    'periods': [
+                        {'order': 1, 'start': '08:00', 'end': '09:00', 'is_break': False},
+                        {'order': 2, 'start': '09:00', 'end': '10:00', 'is_break': False},
+                    ],
+                }],
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=school_class,
+                timetable=timetable,
+            )
+
+        response = self._post_json(
+            'api/timetable/generate/',
+            {'replace_existing': True},
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['generated_periods'], 2)
+        with schema_context(self.tenant.schema_name):
+            self.assertEqual(
+                PeriodTeacherAssignment.objects.filter(
+                    school_class=school_class,
+                    subject=subject,
+                ).count(),
+                2,
+            )
+
+    def test_generator_rejects_impossible_teacher_overlap_without_partial_writes(self):
+        with schema_context(self.tenant.schema_name):
+            teacher = self._make_teacher('Shared', 'Teacher')
+            label = ScheduleLabel.objects.create(name='Shared')
+            timetable = PeriodsTimetable.objects.create(
+                title='One period',
+                label=label,
+                days=[{
+                    'day_of_week': 0,
+                    'day_label': 'Monday',
+                    'start': '08:00',
+                    'end': '09:00',
+                    'periods_count': 1,
+                    'periods': [{
+                        'order': 1,
+                        'start': '08:00',
+                        'end': '09:00',
+                        'is_break': False,
+                    }],
+                }],
+            )
+            classes = [
+                SchoolClass.objects.create(name=f'Grade {number}', section='A')
+                for number in (2, 3)
+            ]
+            subjects = [
+                Subject.objects.create(name=f'Subject {number}')
+                for number in (2, 3)
+            ]
+            for school_class, subject in zip(classes, subjects):
+                ClassSubject.objects.create(
+                    school_class=school_class,
+                    subject=subject,
+                    teacher=teacher,
+                    weekly_periods=1,
+                )
+                ClassTimetableAssignment.objects.create(
+                    school_class=school_class,
+                    timetable=timetable,
+                )
+                PeriodTeacherAssignment.objects.create(
+                    school_class=school_class,
+                    day_of_week=0,
+                    period_order=1,
+                    subject=subject,
+                    teacher=teacher,
+                )
+
+        response = self._post_json(
+            'api/timetable/generate/',
+            {'replace_existing': True},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('cannot fit together', response.json()['error'])
+        with schema_context(self.tenant.schema_name):
+            self.assertEqual(PeriodTeacherAssignment.objects.count(), 2)
 
 class SaveDaySchedulesTests(TimetableAPITestBase):
 

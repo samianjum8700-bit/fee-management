@@ -4,7 +4,7 @@
 
 {% block extra_head %}
 <style>
-    .tt-page { max-width: 1500px; margin: 0 auto; padding: 1.25rem; color: var(--text); }
+    .tt-page { width:100%; max-width:none; margin:0; padding:1.25rem 1.5rem; box-sizing:border-box; color:var(--text); }
     .tt-header { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1rem; }
     .tt-eyebrow { color:var(--primary); font-size:.75rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
     .tt-header h1 { margin:.25rem 0; font-size:clamp(1.6rem,3vw,2.25rem); }
@@ -69,12 +69,18 @@
     .tt-inline { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }
     .tt-inline .tt-field { min-width:150px; }
     .tt-footer-note { margin-top:.6rem; font-size:.78rem; color:var(--muted); }
+    .tt-step-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.7rem; }
+    .tt-step { border:1px solid var(--border); border-radius:.7rem; padding:.85rem; background:var(--surface-alt); }
+    .tt-step strong { display:block; margin-bottom:.3rem; }
+    .tt-step p { min-height:2.8em; margin:.25rem 0 .65rem; color:var(--muted); font-size:.83rem; }
+    .tt-generator { border-color:color-mix(in srgb,var(--primary) 36%,var(--border)); background:color-mix(in srgb,var(--primary) 5%,var(--surface)); }
     .tt-dialog { border:1px solid var(--border); border-radius:.85rem; width:min(440px,calc(100vw - 2rem)); padding:1.2rem; background:var(--surface); color:var(--text); box-shadow:0 20px 70px #0004; }
     .tt-dialog::backdrop { background:#10182888; backdrop-filter:blur(2px); }
     .tt-toast { position:fixed; z-index:99999; right:1rem; bottom:1rem; max-width:min(420px,calc(100vw - 2rem)); background:#101828; color:#fff; border-radius:.65rem; padding:.8rem 1rem; box-shadow:0 8px 30px #0003; }
     .tt-toast[hidden] { display:none; }
     @media(max-width:850px) { .tt-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .tt-layout { grid-template-columns:1fr; } }
-    @media(max-width:620px) { .tt-page { padding:.75rem; } .tt-form-grid { grid-template-columns:1fr; } .tt-pattern-days { grid-template-columns:1fr; } .tt-day-row { grid-template-columns:1fr 1fr; } .tt-day-name { grid-column:1/-1; } .tt-stats { gap:.5rem; } .tt-stat { padding:.75rem; } }
+    @media(max-width:950px) { .tt-step-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:620px) { .tt-page { padding:.75rem; } .tt-form-grid { grid-template-columns:1fr; } .tt-pattern-days { grid-template-columns:1fr; } .tt-day-row { grid-template-columns:1fr 1fr; } .tt-day-name { grid-column:1/-1; } .tt-stats { gap:.5rem; } .tt-stat { padding:.75rem; } .tt-step-grid { grid-template-columns:1fr; } }
 </style>
 {% endblock %}
 
@@ -116,6 +122,16 @@
     </nav>
 
     <section class="tt-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <article class="tt-card">
+            <h2>Start here: build a timetable in four steps</h2>
+            <p class="tt-muted">You need period times, subjects with teachers, and weekly subject requirements. Then the generator places lessons without class, teacher, or availability conflicts. You can edit the generated draft before publishing.</p>
+            <div class="tt-step-grid">
+                <div class="tt-step"><strong>1. Set the school week</strong><p>Create a schedule group and period pattern, then assign that pattern to classes.</p><button class="tt-button small" type="button" data-open-panel="periods">Set periods</button></div>
+                <div class="tt-step"><strong>2. Set teaching requirements</strong><p>Assign subjects and teachers, then enter periods per week and lesson length.</p><a class="tt-button small" href="{% url 'teachers_management' schema_name=tenant.schema_name %}">Open class &amp; subject setup</a><button class="tt-button small" type="button" data-open-panel="resources">Set subject loads</button></div>
+                <div class="tt-step"><strong>3. Generate and edit</strong><p>Let the system create a complete draft, then adjust any class in the schedule editor.</p><button class="tt-button small" type="button" data-open-panel="builder">Open builder</button></div>
+                <div class="tt-step"><strong>4. Check and publish</strong><p>Resolve blocking issues, review warnings, and save a dated version for the school.</p><button class="tt-button small" type="button" data-refresh-audit>Run checks</button></div>
+            </div>
+        </article>
         <div class="tt-layout">
             <article class="tt-card">
                 <div class="tt-inline" style="justify-content:space-between">
@@ -144,6 +160,13 @@
     </section>
 
     <section class="tt-panel" id="panel-builder" role="tabpanel" aria-labelledby="tab-builder" hidden>
+        <article class="tt-card tt-generator">
+            <div class="tt-inline" style="justify-content:space-between">
+                <div><h2>Automatic timetable draft</h2><p class="tt-muted">Places every configured weekly lesson across all active classes, respecting period patterns, double/triple lesson blocks, teacher availability, and teacher/class conflicts. Rooms can be assigned after generation.</p></div>
+                <button type="button" class="tt-button primary" id="generateSchedule">Generate complete draft</button>
+            </div>
+            <div id="generationMessage" aria-live="polite"></div>
+        </article>
         <article class="tt-card">
             <div class="tt-schedule-toolbar">
                 <label class="tt-field" style="min-width:240px">
@@ -164,12 +187,12 @@
         <div class="tt-layout">
             <article class="tt-card">
                 <h2 id="patternFormTitle">Create a weekly period pattern</h2>
-                <p class="tt-muted">Use a reusable pattern for a campus/shift, then assign it to classes. Each day can have its own hours and period count.</p>
+                <p class="tt-muted">Create a reusable bell-time pattern for a campus/shift. Saving it also creates or updates the matching weekly calendar, so no separate hidden setup is needed. Use a separate schedule group when bell times differ.</p>
                 <form id="patternForm">
                     <input type="hidden" id="patternEditId">
                     <div class="tt-form-grid">
                         <label class="tt-field"><span class="tt-label">Pattern name</span><input class="tt-input" id="patternTitle" maxlength="150" required placeholder="e.g. Middle school week"></label>
-                        <label class="tt-field"><span class="tt-label">Schedule group</span><select class="tt-select" id="patternLabel" required></select></label>
+                        <label class="tt-field"><span class="tt-label">Schedule group</span><select class="tt-select" id="patternLabel"></select></label>
                         <label class="tt-field"><span class="tt-label">Break duration (minutes)</span><input class="tt-input" id="patternBreakDuration" type="number" min="0" max="180" value="15"></label>
                     </div>
                     <div class="tt-action-row">
@@ -321,6 +344,7 @@
         availabilityDelete: '{% url "api_timetable_teacher_availability_delete" schema_name=tenant.schema_name %}',
         targets: '{% url "api_timetable_load_targets" schema_name=tenant.schema_name %}',
         validate: '{% url "api_timetable_validate" schema_name=tenant.schema_name %}',
+        generate: '{% url "api_timetable_generate" schema_name=tenant.schema_name %}',
         publications: '{% url "api_timetable_publications" schema_name=tenant.schema_name %}',
         coverToday: '{% url "api_timetable_todays_leave" schema_name=tenant.schema_name %}',
         coverCreate: '{% url "api_timetable_substitute_create" schema_name=tenant.schema_name %}',
@@ -337,6 +361,33 @@
         return String(value ?? '').replace(/[&<>"']/g, char => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         })[char]);
+    }
+
+    async function generateSchedule() {
+        const button = document.getElementById('generateSchedule');
+        const message = document.getElementById('generationMessage');
+        if (!window.confirm(
+            'Generate a complete draft for all active classes? This replaces their current lesson and room assignments. Published versions are not changed.',
+        )) return;
+        button.disabled = true;
+        button.textContent = 'Generating…';
+        message.innerHTML = '<p class="tt-muted">Checking requirements and finding a conflict-free placement…</p>';
+        try {
+            const result = await postJson(urls.generate, { replace_existing: true });
+            message.innerHTML = `<div class="tt-alert success"><strong>Draft generated.</strong> ${result.generated_periods} lesson periods placed across ${result.classes} classes; ${result.unused_periods} periods remain free. ${escapeHtml(result.rooms_note)}</div>`;
+            showToast('Timetable draft generated. Review it in the class editor.');
+            const scheduleClass = document.getElementById('scheduleClass');
+            if (!scheduleClass.value && scheduleClass.options.length > 1) {
+                scheduleClass.selectedIndex = 1;
+            }
+            await loadSchedule(scheduleClass.value);
+            await refreshAudit();
+        } catch (error) {
+            message.innerHTML = `<div class="tt-alert error"><strong>Draft was not generated.</strong> ${escapeHtml(error.message)}${error.details?.length ? `<ul>${error.details.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>` : ''}</div>`;
+        } finally {
+            button.disabled = false;
+            button.textContent = 'Generate complete draft';
+        }
     }
 
     function showToast(message, isError = false) {
@@ -369,7 +420,9 @@
             ? await response.json()
             : { error: await response.text() };
         if (!response.ok) {
-            throw new Error(body.error || `Request failed (${response.status}).`);
+            const error = new Error(body.error || `Request failed (${response.status}).`);
+            error.details = Array.isArray(body.issues) ? body.issues : [];
+            throw error;
         }
         return body;
     }
@@ -401,6 +454,8 @@
         });
         if (current && [...select.options].some(option => option.value === current)) {
             select.value = current;
+        } else if (select.options.length > 1) {
+            select.selectedIndex = 1;
         }
     }
 
@@ -421,6 +476,10 @@
                 0,
             ),
         }));
+        document.querySelectorAll('[data-open-panel]').forEach(button => button.addEventListener('click', () => {
+            document.querySelector(`[data-panel="${button.dataset.openPanel}"]`)?.click();
+        }));
+        document.querySelectorAll('[data-refresh-audit]').forEach(button => button.addEventListener('click', refreshAudit));
     }
 
     function renderClassStatus() {
@@ -523,6 +582,19 @@
 
     async function savePattern(event) {
         event.preventDefault();
+        const labelSelect = document.getElementById('patternLabel');
+        let label = labelSelect.value;
+        if (!label) {
+            label = document.getElementById('newLabel').value.trim() || 'Main school';
+            try {
+                await postJson(urls.labelAdd, { name: label });
+                await loadLabels();
+                labelSelect.value = label;
+            } catch (error) {
+                showToast(error.message, true);
+                return;
+            }
+        }
         const days = [...document.querySelectorAll('[data-day-row]')].flatMap(row => {
             const enabled = row.querySelector('.day-enabled').checked;
             if (!enabled) return [];
@@ -537,8 +609,9 @@
         const classIds = [...document.getElementById('patternClasses').selectedOptions].map(option => Number(option.value));
         const payload = {
             title: document.getElementById('patternTitle').value.trim(),
-            label: document.getElementById('patternLabel').value,
+            label,
             break_duration: Number(document.getElementById('patternBreakDuration').value) || 0,
+            sync_calendar: true,
             days,
             assignments: classIds.map(class_id => ({
                 class_id,
@@ -567,6 +640,7 @@
         select.replaceChildren(makeOption('', 'Choose schedule group'));
         labels.forEach(label => select.appendChild(makeOption(label.name, label.name)));
         if (current && labels.some(label => label.name === current)) select.value = current;
+        else if (labels.length) select.value = labels[0].name;
         document.getElementById('labelList').innerHTML = labels.length
             ? labels.map(label => `<span class="tt-badge">${escapeHtml(label.name)}</span>`).join('')
             : '<span class="tt-muted">Add a group to classify pattern templates.</span>';
@@ -914,6 +988,7 @@
     document.getElementById('scheduleClass').addEventListener('change', event => loadSchedule(event.target.value));
     document.getElementById('reloadSchedule').addEventListener('click', () => loadSchedule(document.getElementById('scheduleClass').value));
     document.getElementById('saveSchedule').addEventListener('click', saveSchedule);
+    document.getElementById('generateSchedule').addEventListener('click', generateSchedule);
     document.getElementById('refreshAudit').addEventListener('click', refreshAudit);
     document.getElementById('patternForm').addEventListener('submit', savePattern);
     document.getElementById('cancelPatternEdit').addEventListener('click', resetPatternForm);
@@ -1021,6 +1096,12 @@
     loadAvailability();
     loadPublications();
     refreshAudit();
+    if (document.getElementById('scheduleClass').value) {
+        loadSchedule(document.getElementById('scheduleClass').value);
+    }
+    if (document.getElementById('targetClass').value) {
+        loadTargets();
+    }
 })();
 </script>
 {% endblock %}

@@ -1,6 +1,7 @@
 import json
 import logging
 from datetime import datetime
+from time import monotonic
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
@@ -502,6 +503,123 @@ def _category_is_related(left_id, right_id, parent_map):
     return left_id in ancestors(right_id) or right_id in ancestors(left_id)
 
 
+def _solve_timetable_blocks(blocks, node_limit=50000, time_limit=5):
+    blocks.sort(key=lambda block: (
+        len(block['domains']),
+        -block['lesson_length'],
+        block['teacher_id'],
+        block['class_id'],
+        block['subject_id'],
+        block['block_number'],
+    ))
+    occupied_by_class = {}
+    occupied_by_teacher = {}
+    class_slot_keys = set()
+    subject_day_counts = {}
+    class_day_counts = {}
+    teacher_day_counts = {}
+    last_position_by_target = {}
+    plan = []
+    started = monotonic()
+    search_nodes = 0
+    exhausted = False
+
+    def place_block(index):
+        nonlocal search_nodes, exhausted
+        if index == len(blocks):
+            return True
+        if search_nodes >= node_limit or monotonic() - started > time_limit:
+            exhausted = True
+            return False
+
+        block = blocks[index]
+        subject_key = (block['class_id'], block['subject_id'])
+        target_id = block['target_id']
+        previous = last_position_by_target.get(target_id)
+        candidates = []
+        for domain in block['domains']:
+            if previous is not None and domain['position'] <= previous:
+                continue
+            conflict = False
+            for day, order, intervals in domain['slots']:
+                if (block['class_id'], day, order) in class_slot_keys:
+                    conflict = True
+                    break
+                for occupied_day, occupied_order, occupied_intervals in (
+                    occupied_by_class.get(block['class_id'], [])
+                ):
+                    if _schedule_slots_conflict(
+                        day, order, intervals,
+                        occupied_day, occupied_order, occupied_intervals,
+                    ):
+                        conflict = True
+                        break
+                if conflict:
+                    break
+                for occupied_day, occupied_order, occupied_intervals in (
+                    occupied_by_teacher.get(block['teacher_id'], [])
+                ):
+                    if _schedule_slots_conflict(
+                        day, order, intervals,
+                        occupied_day, occupied_order, occupied_intervals,
+                    ):
+                        conflict = True
+                        break
+                if conflict:
+                    break
+            if not conflict:
+                candidates.append(domain)
+
+        candidates.sort(key=lambda domain: (
+            subject_day_counts.get((subject_key, domain['position'][0]), 0),
+            class_day_counts.get((block['class_id'], domain['position'][0]), 0),
+            teacher_day_counts.get((block['teacher_id'], domain['position'][0]), 0),
+            domain['position'],
+        ))
+
+        for candidate in candidates:
+            search_nodes += 1
+            if search_nodes >= node_limit or monotonic() - started > time_limit:
+                exhausted = True
+                return False
+            plan.append({'block': block, **candidate})
+            for day, order, intervals in candidate['slots']:
+                class_slot_keys.add((block['class_id'], day, order))
+                occupied_by_class.setdefault(block['class_id'], []).append(
+                    (day, order, intervals),
+                )
+                occupied_by_teacher.setdefault(block['teacher_id'], []).append(
+                    (day, order, intervals),
+                )
+            subject_day = (subject_key, candidate['position'][0])
+            class_day = (block['class_id'], candidate['position'][0])
+            teacher_day = (block['teacher_id'], candidate['position'][0])
+            subject_day_counts[subject_day] = subject_day_counts.get(subject_day, 0) + 1
+            class_day_counts[class_day] = class_day_counts.get(class_day, 0) + block['lesson_length']
+            teacher_day_counts[teacher_day] = teacher_day_counts.get(teacher_day, 0) + block['lesson_length']
+            last_position_by_target[target_id] = candidate['position']
+            if place_block(index + 1):
+                return True
+            plan.pop()
+            subject_day_counts[subject_day] -= 1
+            class_day_counts[class_day] -= block['lesson_length']
+            teacher_day_counts[teacher_day] -= block['lesson_length']
+            for day, order, intervals in reversed(candidate['slots']):
+                class_slot_keys.remove((block['class_id'], day, order))
+                occupied_by_class[block['class_id']].pop()
+                occupied_by_teacher[block['teacher_id']].pop()
+            if previous is None:
+                last_position_by_target.pop(target_id, None)
+            else:
+                last_position_by_target[target_id] = previous
+            if exhausted:
+                return False
+        return False
+
+    success = place_block(0)
+    return success, plan if success else [], search_nodes, exhausted
+
+
 def _timetable_audit(schema_name, tenant_type):
     with schema_context(schema_name):
         category_parent_map = dict(
@@ -860,6 +978,290 @@ def api_timetable_validate(request, schema_name):
             'classes_without_schedule': audit['classes_without_schedule'],
         },
         'issues': audit['issues'],
+    })
+
+
+@require_http_methods(['POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_generate(request, schema_name):
+    data, error_response = _read_json_object(request)
+    if error_response:
+        return error_response
+    if data.get('replace_existing') is not True:
+        return JsonResponse({
+            'success': False,
+            'error': 'Confirm that the existing draft may be replaced.',
+        }, status=400)
+
+    tenant = get_tenant(request, schema_name)
+    tenant_type = tenant.tenant_type
+    with transaction.atomic(), schema_context(schema_name):
+        classes = list(
+            SchoolClass.objects.select_for_update()
+            .filter(is_active=True)
+            .select_related('wing_category')
+            .order_by('id')
+        )
+        if not classes:
+            return JsonResponse({
+                'success': False,
+                'error': 'Add at least one active class before generating a timetable.',
+            }, status=409)
+
+        class_ids = {row.id for row in classes}
+        class_subjects = list(
+            ClassSubject.objects.select_for_update()
+            .filter(school_class_id__in=class_ids, is_active=True)
+            .select_related('school_class', 'subject', 'teacher')
+            .order_by('school_class_id', 'subject__name')
+        )
+        class_subjects_by_class = {}
+        setup_errors = []
+        for class_subject in class_subjects:
+            class_name = get_class_display_name(
+                class_subject.school_class, tenant_type,
+            )
+            class_subjects_by_class.setdefault(
+                class_subject.school_class_id, [],
+            ).append(class_subject)
+            if class_subject.teacher_id is None or class_subject.teacher.status != 'active':
+                setup_errors.append(
+                    f'{class_name}: assign an active teacher to {class_subject.subject.name}.'
+                )
+            if not 1 <= class_subject.periods_per_lesson <= 4:
+                setup_errors.append(
+                    f'{class_name}: {class_subject.subject.name} has an invalid lesson-block length.'
+                )
+            if class_subject.weekly_periods <= 0:
+                setup_errors.append(
+                    f'{class_name}: set a weekly period target for {class_subject.subject.name}.'
+                )
+            elif (
+                1 <= class_subject.periods_per_lesson <= 4
+                and class_subject.weekly_periods % class_subject.periods_per_lesson
+            ):
+                setup_errors.append(
+                    f'{class_name}: {class_subject.subject.name} target must fit complete lesson blocks.'
+                )
+
+        for school_class in classes:
+            if school_class.id not in class_subjects_by_class:
+                setup_errors.append(
+                    f'{get_class_display_name(school_class, tenant_type)}: '
+                    'assign subjects and teachers first.'
+                )
+
+        slots_by_class = _class_period_slots(class_ids)
+        assignments = list(
+            ClassTimetableAssignment.objects.select_for_update()
+            .filter(school_class_id__in=class_ids)
+            .select_related('timetable')
+        )
+        classes_with_patterns = {
+            assignment.school_class_id for assignment in assignments
+            if assignment.timetable_id
+        }
+        for school_class in classes:
+            if school_class.id not in classes_with_patterns:
+                setup_errors.append(
+                    f'{get_class_display_name(school_class, tenant_type)}: '
+                    'assign a period pattern first.'
+                )
+            elif not slots_by_class.get(school_class.id):
+                setup_errors.append(
+                    f'{get_class_display_name(school_class, tenant_type)}: '
+                    'the assigned pattern has no usable periods.'
+                )
+
+        if setup_errors:
+            return JsonResponse({
+                'success': False,
+                'error': 'Finish the required setup before generating.',
+                'issues': setup_errors,
+            }, status=409)
+
+        teacher_ids = sorted({
+            row.teacher_id for row in class_subjects if row.teacher_id
+        })
+        list(
+            Staff.objects.select_for_update()
+            .filter(id__in=teacher_ids)
+            .order_by('id')
+            .values_list('id', flat=True)
+        )
+        unavailable_by_teacher_day = {}
+        for row in TimetableTeacherAvailability.objects.select_for_update().filter(
+            teacher_id__in=teacher_ids,
+            is_active=True,
+        ):
+            unavailable_by_teacher_day.setdefault(
+                (row.teacher_id, row.day_of_week), [],
+            ).append((
+                _clock_minutes(row.start_time),
+                _clock_minutes(row.end_time),
+            ))
+
+        blocks = []
+        required_periods_by_class = {}
+        for class_subject in class_subjects:
+            school_class_id = class_subject.school_class_id
+            teacher_id = class_subject.teacher_id
+            lesson_length = class_subject.periods_per_lesson
+            class_slots = slots_by_class.get(school_class_id, {})
+            required_periods = class_subject.weekly_periods
+            required_periods_by_class[school_class_id] = (
+                required_periods_by_class.get(school_class_id, 0)
+                + required_periods
+            )
+            if required_periods > len(class_slots):
+                setup_errors.append(
+                    f'{get_class_display_name(class_subject.school_class, tenant_type)}: '
+                    f'{class_subject.subject.name} needs {required_periods} periods, '
+                    f'but only {len(class_slots)} periods are available.'
+                )
+                continue
+
+            domains = []
+            by_day = {}
+            for (day, order), intervals in class_slots.items():
+                by_day.setdefault(day, []).append((order, intervals))
+            for day, period_rows in by_day.items():
+                period_rows.sort(key=lambda row: row[0])
+                for order, intervals in period_rows:
+                    placement = []
+                    previous_intervals = None
+                    for offset in range(lesson_length):
+                        period_intervals = class_slots.get((day, order + offset))
+                        if not period_intervals:
+                            break
+                        if previous_intervals is not None and not any(
+                            left_end == right_start
+                            for _, left_end in previous_intervals
+                            for right_start, _ in period_intervals
+                        ):
+                            break
+                        blocked = unavailable_by_teacher_day.get(
+                            (teacher_id, day), [],
+                        )
+                        if any(
+                            blocked_start < occupied_end
+                            and occupied_start < blocked_end
+                            for occupied_start, occupied_end in period_intervals
+                            for blocked_start, blocked_end in blocked
+                        ):
+                            break
+                        placement.append((
+                            day,
+                            order + offset,
+                            tuple(sorted(period_intervals)),
+                        ))
+                        previous_intervals = period_intervals
+                    if len(placement) == lesson_length:
+                        domains.append({
+                            'position': (day, order),
+                            'slots': tuple(placement),
+                        })
+
+            lesson_count = required_periods // lesson_length
+            if not domains:
+                setup_errors.append(
+                    f'{get_class_display_name(class_subject.school_class, tenant_type)}: '
+                    f'no valid {lesson_length}-period block is available for {class_subject.subject.name}.'
+                )
+                continue
+            for block_number in range(lesson_count):
+                blocks.append({
+                    'class_subject': class_subject,
+                    'target_id': class_subject.id,
+                    'subject_id': class_subject.subject_id,
+                    'class_id': school_class_id,
+                    'teacher_id': teacher_id,
+                    'lesson_length': lesson_length,
+                    'block_number': block_number,
+                    'domains': domains,
+                })
+
+        for school_class in classes:
+            required = required_periods_by_class.get(school_class.id, 0)
+            available = len(slots_by_class.get(school_class.id, {}))
+            if required > available:
+                setup_errors.append(
+                    f'{get_class_display_name(school_class, tenant_type)}: '
+                    f'{required} required teaching periods exceed {available} available periods.'
+                )
+
+        if setup_errors:
+            return JsonResponse({
+                'success': False,
+                'error': 'The current period patterns cannot satisfy the teaching requirements.',
+                'issues': setup_errors,
+            }, status=409)
+
+        if len(blocks) > 700:
+            return JsonResponse({
+                'success': False,
+                'error': (
+                    'This timetable is too large for one automatic generation run. '
+                    'Reduce its scope and try again.'
+                ),
+            }, status=422)
+
+        solved, plan, search_nodes, exhausted = _solve_timetable_blocks(blocks)
+        if not solved:
+            return JsonResponse({
+                'success': False,
+                'error': (
+                    'No conflict-free timetable could be found within the search limit.'
+                    if exhausted else
+                    'The requirements cannot fit together. Review teacher availability, '
+                    'weekly loads, lesson blocks, and period patterns.'
+                ),
+                'search_nodes': search_nodes,
+            }, status=422 if exhausted else 409)
+
+        username = (
+            request.session.get('school_admin_username') or 'admin'
+        )[:150]
+        generated = [
+            PeriodTeacherAssignment(
+                school_class_id=placement['block']['class_id'],
+                day_of_week=day,
+                period_order=order,
+                subject_id=placement['block']['class_subject'].subject_id,
+                teacher_id=placement['block']['teacher_id'],
+                created_by=username,
+                updated_by=username,
+            )
+            for placement in plan
+            for day, order, _ in placement['slots']
+        ]
+        PeriodTeacherAssignment.objects.filter(
+            school_class_id__in=class_ids,
+        ).delete()
+        PeriodTeacherAssignment.objects.bulk_create(generated)
+        audit = _timetable_audit(
+            schema_name,
+            tenant_type,
+        )
+        if audit['error_count']:
+            transaction.set_rollback(True)
+            return JsonResponse({
+                'success': False,
+                'error': 'The generated draft failed the final validation and was not saved.',
+                'issues': audit['issues'],
+            }, status=409)
+
+        assigned_periods = len(generated)
+        available_periods = sum(len(slots) for slots in slots_by_class.values())
+
+    return JsonResponse({
+        'success': True,
+        'generated_periods': assigned_periods,
+        'unused_periods': available_periods - assigned_periods,
+        'classes': len(classes),
+        'search_nodes': search_nodes,
+        'rooms_note': 'Rooms are left unassigned; choose rooms in the schedule editor.',
     })
 
 

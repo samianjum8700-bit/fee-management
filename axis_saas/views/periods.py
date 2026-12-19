@@ -465,6 +465,7 @@ def api_add_bunch(request, schema_name):
 
     day_names = dict(DaySchedule.DAY_CHOICES)
     computed_days = []
+    seen_days = set()
 
     for d in days:
         try:
@@ -474,6 +475,13 @@ def api_add_bunch(request, schema_name):
             periods = int(d.get('periods'))
         except (TypeError, ValueError):
             return JsonResponse({'error': 'Invalid day payload'}, status=400)
+        if day_of_week < 0 or day_of_week > 6:
+            return JsonResponse({'error': 'Day must be between 0 and 6.'}, status=400)
+        if day_of_week in seen_days:
+            return JsonResponse({
+                'error': f'{day_names.get(day_of_week, day_of_week)} is listed more than once.',
+            }, status=400)
+        seen_days.add(day_of_week)
 
         break_after_raw = d.get('break_after')
         try:
@@ -543,22 +551,32 @@ def api_add_bunch(request, schema_name):
 
     computed_days.sort(key=lambda x: x['day_of_week'])
 
+    sync_calendar = data.get('sync_calendar') is True
     with schema_context(schema_name):
-        # TIMETABLE_PERIODS_SAVE_V1: verify every requested slot still
-        # exists in the tenant's DaySchedule under the given label, with
-        # exactly the start / end / periods the client sent. Without
-        # this, a stale tab or a direct API call can persist a
-        # timetable whose days aren't in the calendar; the next
-        # reconcile would then silently drop them. We reject the whole
-        # save so the client can refresh and re-apply.
+        calendar = AcademicCalendar.objects.filter(pk=1).first()
         for _cd in computed_days:
             _day = _cd['day_of_week']
+            if calendar is None:
+                if sync_calendar:
+                    continue
+                return JsonResponse({
+                    'error': (
+                        f'Slot for day {_day} not found under label '
+                        f'"{label_text}". Reload the page and try again.'
+                    )
+                }, status=400)
             _sched = (
                 DaySchedule.objects
-                .filter(label=_schedule_label, day_of_week=_day)
+                .filter(
+                    academic_calendar=calendar,
+                    label=_schedule_label,
+                    day_of_week=_day,
+                )
                 .first()
             )
             if _sched is None:
+                if sync_calendar:
+                    continue
                 return JsonResponse({
                     'error': (
                         f'Slot for day {_day} not found under label '
@@ -570,6 +588,23 @@ def api_add_bunch(request, schema_name):
                 or _sched.end_time.strftime('%H:%M') != _cd['end']
                 or _sched.periods != _cd['periods_count']
             ):
+                if sync_calendar:
+                    other_patterns = PeriodsTimetable.objects.filter(
+                        label=_schedule_label,
+                    ).exclude(pk=edit_id)
+                    if any(
+                        int(day.get('day_of_week', -1)) == _day
+                        for timetable in other_patterns
+                        for day in (timetable.days or [])
+                    ):
+                        return JsonResponse({
+                            'error': (
+                                f'{day_names.get(_day, _day)} is used by another '
+                                'pattern in this schedule group. Use a separate '
+                                'schedule group to change its bell times.'
+                            )
+                        }, status=400)
+                    continue
                 return JsonResponse({
                     'error': (
                         f'Slot mismatch for day {_day} under label '
@@ -697,6 +732,37 @@ def api_add_bunch(request, schema_name):
                 }, status=400)
 
         with transaction.atomic():
+            if sync_calendar:
+                calendar, _ = AcademicCalendar.objects.get_or_create(pk=1)
+                for day in computed_days:
+                    day_start = datetime.strptime(day['start'], '%H:%M').time()
+                    day_end = datetime.strptime(day['end'], '%H:%M').time()
+                    total_minutes = (
+                        (day_end.hour * 60 + day_end.minute)
+                        - (day_start.hour * 60 + day_start.minute)
+                    )
+                    schedule, _ = DaySchedule.objects.select_for_update().get_or_create(
+                        academic_calendar=calendar,
+                        label=_schedule_label,
+                        day_of_week=day['day_of_week'],
+                        defaults={
+                            'start_time': day_start,
+                            'end_time': day_end,
+                            'periods': day['periods_count'],
+                            'duration': max(1, total_minutes // day['periods_count']),
+                            'break_after': day['break_after'],
+                            'break_duration': day['break_duration'],
+                        },
+                    )
+                    schedule.start_time = day_start
+                    schedule.end_time = day_end
+                    schedule.periods = day['periods_count']
+                    schedule.duration = max(1, total_minutes // day['periods_count'])
+                    schedule.break_after = day['break_after']
+                    schedule.break_duration = day['break_duration']
+                    schedule.is_active = True
+                    schedule.save()
+
             if edit_id is not None:
                 try:
                     tt = PeriodsTimetable.objects.get(id=edit_id)

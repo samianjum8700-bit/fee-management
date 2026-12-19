@@ -47,6 +47,7 @@ from .views.timetable_workspace import (
     api_timetable_teacher_availability_delete,
     api_timetable_load_targets,
     api_timetable_validate,
+    api_timetable_generate,
     api_timetable_publications,
     api_timetable_publication_detail,
 )
@@ -458,6 +459,9 @@ urlpatterns = [
     path('portal/<slug:schema_name>/api/timetable/validate/',
          portal_wrapper(login_required_for_schema(api_timetable_validate)),
          name='api_timetable_validate'),
+    path('portal/<slug:schema_name>/api/timetable/generate/',
+         portal_wrapper(login_required_for_schema(api_timetable_generate)),
+         name='api_timetable_generate'),
     path('portal/<slug:schema_name>/api/timetable/publications/',
          portal_wrapper(login_required_for_schema(api_timetable_publications)),
          name='api_timetable_publications'),
