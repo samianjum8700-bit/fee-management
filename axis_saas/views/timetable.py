@@ -14,9 +14,10 @@ from django_tenants.utils import schema_context
 
 from ..models import (
     AcademicCalendar, Holiday, Period, TimetableEntry,
-    SchoolClass, Subject, Staff, DaySchedule,
+    SchoolClass, Subject, Staff, DaySchedule, ClassSubject,
     WeeklyHoliday, AnnualHoliday, Vacation, ScheduleLabel,
     PeriodsTimetable, ClassTimetableAssignment, PeriodTeacherAssignment,
+    TimetableRoom, TimetablePublication, WingCategory,
 )
 from .helpers import get_tenant, require_tenant_type, require_school_feature
 from .periods import _migrate_session_to_db
@@ -59,240 +60,160 @@ def timetable_management(request, schema_name):
     with schema_context(schema_name):
         _migrate_session_to_db(request, schema_name)
         calendar, _ = AcademicCalendar.objects.get_or_create(pk=1)
-        periods = Period.objects.filter(academic_calendar=calendar).order_by('order')
-        holidays = Holiday.objects.all().order_by('date')
-        classes = SchoolClass.objects.filter(is_active=True).order_by('name', 'section')
-        subjects = Subject.objects.filter(is_active=True).order_by('name')
-        teachers = Staff.objects.filter(status='active').order_by('full_name')
-
-        # Weekly holidays - with fallback for missing table
-        try:
-            weekly_holidays = WeeklyHoliday.objects.all().order_by('day_of_week')
-            weekly_holiday_days = [wh.day_of_week for wh in weekly_holidays]
-        except Exception:
-            weekly_holidays = []
-            weekly_holiday_days = []
-
-        # Annual holidays
-        try:
-            annual_holidays = AnnualHoliday.objects.all().order_by('month', 'day')
-            for ah in annual_holidays:
-                ah.next_occurrence = get_next_occurrence(ah.month, ah.day)
-        except Exception:
-            annual_holidays = []
-
-        # Vacations
-        next_vacation = None   # <- ALWAYS defined, prevents NameError on 500
-        try:
-            vacations = list(Vacation.objects.all().order_by('start_date'))
-            # Compute total days for each vacation
-            for vac in vacations:
-                vac.total_days = (vac.end_date - vac.start_date).days + 1
-            # Compute next upcoming vacation
-            today = date.today()
-            for vac in vacations:
-                if vac.end_date >= today:
-                    next_vacation = vac
-                    break
-        except Exception as e:
-            logger.warning(f"Failed to fetch vacations: {e}")
-            vacations = []
-
-        # ---- Compute vacation statuses ----
-        today = date.today()
-        vacations = vacations or []
-        for vac in vacations:
-            if vac.end_date < today:
-                vac.status = 'past'
-            elif vac.start_date <= today <= vac.end_date:
-                vac.status = 'current'
-            elif (vac.start_date - today).days <= 10:
-                vac.status = 'upcoming'
-            else:
-                vac.status = 'future'
-
-        # ---- Schedule labels (reusable fixed labels) ----
-        try:
-            schedule_labels = list(ScheduleLabel.objects.all().order_by('name'))
-        except Exception as e:
-            logger.warning(f"ScheduleLabel fetch failed: {e}")
-            schedule_labels = []
-
-        # Available days for slot selection (exclude weekly holidays)
-        all_days = TimetableEntry.DAY_CHOICES
-        available_days = [(val, label) for val, label in all_days if val not in weekly_holiday_days]
-
-        available_weekly_days = [(val, label) for val, label in TimetableEntry.DAY_CHOICES if val not in weekly_holiday_days]
-
-        months = [f"{i:02d}" for i in range(1, 13)]
-        days = [f"{i:02d}" for i in range(1, 32)]
-        subjects_json = [{'id': s.id, 'name': s.name} for s in subjects]
-        teachers_json = [{'id': t.id, 'full_name': t.full_name} for t in teachers]
-
-        all_day_schedules = DaySchedule.objects.filter(academic_calendar=calendar).order_by('day_of_week', 'order')
-        day_schedules = {}
-        slots_by_label = {}
-        for ds in all_day_schedules:
-            if ds.day_of_week not in weekly_holiday_days:
-                day_schedules.setdefault(ds.day_of_week, []).append(ds)
-            # TIMETABLE_FK_REFACTOR_V1_READ_SITE_FIX: label is a FK now.
-            _lbl = ds.label.name if ds.label_id else ''
-            if _lbl:
-                slots_by_label.setdefault(_lbl, []).append({
-                    'id': ds.id,
-                    'day': ds.day_of_week,
-                    'day_label': ds.get_day_of_week_display(),
-                    'start': ds.start_time.strftime('%H:%M'),
-                    'end': ds.end_time.strftime('%H:%M'),
-                    'periods': ds.periods,
-                    'duration': ds.duration,
-                })
-
-    with schema_context(schema_name):
-        try:
-            has_period_timetables = PeriodsTimetable.objects.exists()
-        except Exception:
-            # Table may not exist yet if migrations haven't run
-            has_period_timetables = False
-
+        classes = list(
+            SchoolClass.objects.filter(is_active=True)
+            .select_related('wing_category')
+            .order_by('name', 'section')
+        )
+        class_ids = [school_class.id for school_class in classes]
+        class_options = [{
+            'id': school_class.id,
+            'name': get_class_display_name(school_class, tenant.tenant_type),
+            'campus_id': school_class.wing_category_id,
+            'campus': (
+                school_class.wing_category.name
+                if school_class.wing_category_id else 'Main school'
+            ),
+        } for school_class in classes]
         timetable_rows = list(
             PeriodsTimetable.objects
             .select_related('label')
             .annotate(assigned_class_count=Count('class_assignments'))
             .order_by('label__name', 'title', 'id')
         )
-        timetable_cards = []
-        for timetable in timetable_rows:
-            timetable_days = timetable.days or []
-            timetable_cards.append({
-                'id': timetable.id,
-                'title': timetable.title,
-                'label': timetable.label.name if timetable.label_id else '',
-                'break_duration': timetable.break_duration,
-                'days': timetable_days,
-                'day_count': len(timetable_days),
-                'period_count': sum(
-                    1 for day in timetable_days
-                    for period in (day.get('periods') or [])
-                    if not period.get('is_break')
-                ),
-                'assigned_class_count': timetable.assigned_class_count,
-            })
-        active_class_count = classes.count()
-        assigned_class_count = (
+        timetable_cards = [{
+            'id': timetable.id,
+            'title': timetable.title,
+            'label': timetable.label.name,
+            'break_duration': timetable.break_duration,
+            'days': timetable.days or [],
+            'day_count': len(timetable.days or []),
+            'period_count': sum(
+                not period.get('is_break')
+                for day in timetable.days or []
+                for period in day.get('periods') or []
+            ),
+            'assigned_class_count': timetable.assigned_class_count,
+        } for timetable in timetable_rows]
+        assignments = list(
             ClassTimetableAssignment.objects
-            .filter(school_class__is_active=True)
-            .values('school_class_id')
-            .distinct()
-            .count()
-        )
-        assignment_classes = list(
-            classes.select_related('wing_category__parent').order_by('name', 'section')
-        )
-        current_class_assignments = list(
-            ClassTimetableAssignment.objects
-            .filter(school_class_id__in=[school_class.id for school_class in assignment_classes])
-            .select_related('timetable__label')
-            .order_by('timetable__title')
+            .filter(school_class_id__in=class_ids)
+            .select_related('school_class', 'timetable__label')
         )
         assignments_by_class = {}
-        assignment_objects_by_class = {}
-        timetables_by_class = {}
-        for assignment in current_class_assignments:
-            assignments_by_class.setdefault(assignment.school_class_id, []).append({
+        for assignment in assignments:
+            assignments_by_class.setdefault(
+                assignment.school_class_id, [],
+            ).append({
+                'assignment_id': assignment.id,
                 'id': assignment.timetable_id,
                 'title': assignment.timetable.title,
-                'label': assignment.timetable.label.name if assignment.timetable.label_id else '',
             })
-            assignment_objects_by_class.setdefault(assignment.school_class_id, []).append(assignment)
-            timetables_by_class.setdefault(assignment.school_class_id, []).append(assignment.timetable)
-        class_assignment_options = [{
-            'id': school_class.id,
-            'display_name': get_class_display_name(school_class, tenant.tenant_type),
-            'assignments': assignments_by_class.get(school_class.id, []),
-        } for school_class in assignment_classes]
-        class_assignment_rows = [{
-            'school_class': school_class,
-            'display_name': get_class_display_name(school_class, tenant.tenant_type),
-            'assignments': assignment_objects_by_class.get(school_class.id, []),
-        } for school_class in assignment_classes]
-
-        teacher_assignment_counts = dict(
-            PeriodTeacherAssignment.objects
-            .filter(school_class__is_active=True, subject__isnull=False)
-            .values('school_class_id')
-            .annotate(n=Count('id'))
-            .values_list('school_class_id', 'n')
+        for option in class_options:
+            option['timetables'] = assignments_by_class.get(option['id'], [])
+        class_subjects = list(
+            ClassSubject.objects.filter(
+                school_class_id__in=class_ids,
+                is_active=True,
+            ).select_related(
+                'school_class', 'school_class__wing_category',
+                'subject', 'teacher',
+            ).order_by(
+                'school_class__name', 'school_class__section', 'subject__name',
+            )
         )
-        teacher_class_rows = []
-        classes_without_timetable = []
-        for school_class in assignment_classes:
-            class_timetables = timetables_by_class.get(school_class.id, [])
-            if not class_timetables:
-                classes_without_timetable.append({
-                    'id': school_class.id,
-                    'display_name': get_class_display_name(school_class, tenant.tenant_type),
-                })
-                continue
-            merged_orders = {}
-            labels = []
-            for class_timetable in class_timetables:
-                label_name = class_timetable.label.name if class_timetable.label_id else ''
-                if label_name and label_name not in labels:
-                    labels.append(label_name)
-                for day in class_timetable.days or []:
-                    day_number = day.get('day_of_week')
-                    if day_number is None:
-                        continue
-                    orders = merged_orders.setdefault(day_number, set())
-                    for period in day.get('periods') or []:
-                        if not period.get('is_break') and period.get('order') is not None:
-                            orders.add(period.get('order'))
-            teacher_class_rows.append({
-                'class_id': school_class.id,
-                'class_display_name': get_class_display_name(school_class, tenant.tenant_type),
-                'display_label': ', '.join(labels) or 'Timetable',
-                'total_periods': sum(len(orders) for orders in merged_orders.values()),
-                'assigned_count': teacher_assignment_counts.get(school_class.id, 0),
-            })
+        active_teachers = list(
+            Staff.objects.filter(status='active').order_by('full_name')
+        )
+        rooms = list(TimetableRoom.objects.select_related(
+            'wing_category',
+        ).order_by('wing_category__name', 'name'))
+        campuses = list(WingCategory.objects.filter(
+            is_active=True,
+        ).order_by('parent__name', 'name'))
+        campus_parent_ids = dict(
+            WingCategory.objects.values_list('id', 'parent_id'),
+        )
 
-    context = {
-        'tenant': tenant,
-        'has_period_timetables': has_period_timetables,
-        'timetable_cards': timetable_cards,
-        'timetable_dashboard_data': timetable_cards,
-        'slots_by_label_data': slots_by_label,
-        'class_assignment_options': class_assignment_options,
-        'class_assignment_rows': class_assignment_rows,
-        'teacher_class_rows': teacher_class_rows,
-        'classes_without_timetable': classes_without_timetable,
-        'timetable_assignment_count': len(current_class_assignments),
-        'active_class_count': active_class_count,
-        'assigned_class_count': assigned_class_count,
-        'unassigned_class_count': max(0, active_class_count - assigned_class_count),
-        'calendar': calendar,
-        'periods': periods,
-        'holidays': holidays,
-        'classes': classes,
-        'subjects': subjects,
-        'teachers': teachers,
-        'subjects_json': subjects_json,
-        'teachers_json': teachers_json,
-        'day_schedules': day_schedules,
-        'weekly_holidays': weekly_holidays,
-        'annual_holidays': annual_holidays,
-        'vacations': vacations,
-        'next_vacation': next_vacation,
-        'days_of_week': TimetableEntry.DAY_CHOICES,
-        'available_days': available_days,
-        'logo_url': tenant.school_logo.url if tenant.school_logo else None,
-        'today': date.today().isoformat(),
-        'available_weekly_days': available_weekly_days,
-        'schedule_labels': schedule_labels,
-        'months': months,
-        'days': days,
-        'slots_by_label_json': json.dumps(slots_by_label),
-    }
+        def campus_path_ids(category_id):
+            path = []
+            seen = set()
+            while category_id and category_id not in seen:
+                path.append(category_id)
+                seen.add(category_id)
+                category_id = campus_parent_ids.get(category_id)
+            return path
+
+        for option in class_options:
+            option['campus_path_ids'] = campus_path_ids(option['campus_id'])
+        publications = list(TimetablePublication.objects.all()[:10])
+        latest_publication = publications[0] if publications else None
+        publications_json = [{
+            'id': row.id,
+            'title': row.title,
+            'academic_year': row.academic_year,
+            'entry_count': row.entry_count,
+            'published_by': row.published_by,
+            'published_at': row.published_at.isoformat(),
+        } for row in publications]
+        bootstrap = {
+            'classes': class_options,
+            'patterns': timetable_cards,
+            'subjects': [{
+                'id': row.subject_id,
+                'name': row.subject.name,
+            } for row in class_subjects],
+            'teachers': [{
+                'id': teacher.id,
+                'name': teacher.full_name,
+            } for teacher in active_teachers],
+            'rooms': [{
+                'id': room.id,
+                'name': room.name,
+                'room_type': room.get_room_type_display(),
+                'capacity': room.capacity,
+                'wing_category_id': room.wing_category_id,
+                'is_active': room.is_active,
+            } for room in rooms],
+            'targets': [{
+                'id': row.id,
+                'class_id': row.school_class_id,
+                'class_name': get_class_display_name(
+                    row.school_class, tenant.tenant_type,
+                ),
+                'subject_id': row.subject_id,
+                'subject': row.subject.name,
+                'teacher': row.teacher.full_name if row.teacher_id else '',
+                'weekly_periods': row.weekly_periods,
+                'periods_per_lesson': row.periods_per_lesson,
+            } for row in class_subjects],
+        }
+        schedule_labels = list(ScheduleLabel.objects.order_by('name'))
+        class_count = len(classes)
+        scheduled_class_ids = set(
+            ClassTimetableAssignment.objects.filter(
+                school_class_id__in=class_ids,
+            ).values_list('school_class_id', flat=True)
+        )
+        context = {
+            'tenant': tenant,
+            'calendar': calendar,
+            'classes': classes,
+            'class_options': class_options,
+            'class_count': class_count,
+            'scheduled_class_count': len(scheduled_class_ids),
+            'unassigned_class_count': class_count - len(scheduled_class_ids),
+            'timetable_cards': timetable_cards,
+            'rooms': rooms,
+            'campuses': campuses,
+            'class_subjects': class_subjects,
+            'schedule_labels': schedule_labels,
+            'latest_publication': latest_publication,
+            'publications_json': publications_json,
+            'bootstrap': bootstrap,
+            'days_of_week': DaySchedule.DAY_CHOICES,
+            'logo_url': tenant.school_logo.url if tenant.school_logo else None,
+        }
     return render(request, 'tenant/timetable_management.html', context)
 
 

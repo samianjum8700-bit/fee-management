@@ -34,6 +34,8 @@ from axis_saas.models import (
     SchoolClient,
     Staff,
     Subject,
+    TimetableRoom,
+    TimetableTeacherAvailability,
 )
 
 
@@ -477,6 +479,105 @@ class ServerSideConflictTests(AssignTeachersTestBase):
         with schema_context(self.tenant.schema_name):
             self.assertFalse(
                 PeriodTeacherAssignment.objects.filter(school_class=class_b).exists()
+            )
+
+    def test_room_overlap_rejected_even_when_teachers_differ(self):
+        class_a = self._make_class('Grade 1', 'A')
+        class_b = self._make_class('Grade 2', 'B')
+        teacher_a = self._make_teacher('Room', 'TeacherA')
+        teacher_b = self._make_teacher('Room', 'TeacherB')
+        subject_a = self._make_subject('Art')
+        subject_b = self._make_subject('Music')
+        with schema_context(self.tenant.schema_name):
+            ClassSubject.objects.create(
+                school_class=class_a, subject=subject_a, teacher=teacher_a,
+            )
+            ClassSubject.objects.create(
+                school_class=class_b, subject=subject_b, teacher=teacher_b,
+            )
+            label_a = ScheduleLabel.objects.create(name='Room A')
+            label_b = ScheduleLabel.objects.create(name='Room B')
+            timetable_data = [{
+                'day_of_week': 0,
+                'periods': [{
+                    'order': 1,
+                    'start': '08:00',
+                    'end': '09:00',
+                    'is_break': False,
+                }],
+            }]
+            timetable_a = PeriodsTimetable.objects.create(
+                title='Room A', label=label_a, days=timetable_data,
+            )
+            timetable_b = PeriodsTimetable.objects.create(
+                title='Room B', label=label_b, days=timetable_data,
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=class_a, timetable=timetable_a,
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=class_b, timetable=timetable_b,
+            )
+            room = TimetableRoom.objects.create(name='Shared art room')
+            PeriodTeacherAssignment.objects.create(
+                school_class=class_a,
+                day_of_week=0,
+                period_order=1,
+                subject=subject_a,
+                teacher=teacher_a,
+                room=room,
+            )
+
+        response = self._post_json(
+            f'api/timetable/teacher-assignments/{class_b.id}/save/',
+            {'assignments': [{
+                'day': 0,
+                'order': 1,
+                'subject_id': subject_b.id,
+                'room_id': room.id,
+            }]},
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('room conflict', response.json()['error'].lower())
+        with schema_context(self.tenant.schema_name):
+            self.assertFalse(
+                PeriodTeacherAssignment.objects.filter(
+                    school_class=class_b,
+                ).exists()
+            )
+
+    def test_teacher_unavailability_blocks_schedule_assignment(self):
+        school_class = self._make_class()
+        teacher = self._make_teacher('Unavailable', 'Teacher')
+        subject = self._make_subject('History')
+        self._assign_subject(school_class, subject, teacher)
+        self._make_timetable(periods=8)
+        with schema_context(self.tenant.schema_name):
+            TimetableTeacherAvailability.objects.create(
+                teacher=teacher,
+                day_of_week=0,
+                start_time='08:30',
+                end_time='09:15',
+                reason='Part-time hours',
+            )
+
+        response = self._post_json(
+            f'api/timetable/teacher-assignments/{school_class.id}/save/',
+            {'assignments': [{
+                'day': 0,
+                'order': 1,
+                'subject_id': subject.id,
+            }]},
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('unavailable', response.json()['error'].lower())
+        with schema_context(self.tenant.schema_name):
+            self.assertFalse(
+                PeriodTeacherAssignment.objects.filter(
+                    school_class=school_class,
+                ).exists()
             )
 
 

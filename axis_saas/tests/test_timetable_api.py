@@ -50,13 +50,20 @@ from django_tenants.utils import schema_context
 
 from axis_saas.models import (
     AcademicCalendar,
+    ClassSubject,
     ClassTimetableAssignment,
     DaySchedule,
     Notification,
+    PeriodTeacherAssignment,
     PeriodsTimetable,
     ScheduleLabel,
     SchoolClass,
     SchoolClient,
+    Staff,
+    Subject,
+    TimetablePublication,
+    TimetableRoom,
+    TimetableTeacherAvailability,
 )
 
 
@@ -170,14 +177,284 @@ class CentralTimetableWorkspaceTests(TimetableAPITestBase):
         response = self.client.get(self.url("timetable/"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Create timetable")
+        self.assertContains(response, "Timetable studio")
+        self.assertContains(response, "Create a weekly period pattern")
         self.assertContains(response, "Senior Morning")
-        self.assertContains(response, "Preview timetable")
-        self.assertContains(response, "Subject &amp; teacher slots")
-        self.assertContains(response, "Today's teacher absence cover")
-        self.assertContains(response, "Class timetable allocations")
+        self.assertContains(response, "Readiness check")
+        self.assertContains(response, "Build schedule")
+        self.assertContains(response, "Rooms &amp; teaching loads")
+        self.assertContains(response, "Daily cover")
+        self.assertContains(response, "Class setup status")
         self.assertEqual(len(response.context["timetable_cards"]), 1)
         self.assertEqual(response.context["timetable_cards"][0]["period_count"], 2)
+
+
+class TimetableWorkspaceBackendTests(TimetableAPITestBase):
+
+    def _make_teacher(self, first, last):
+        with schema_context(self.tenant.schema_name):
+            return Staff.objects.create(
+                first_name=first,
+                last_name=last,
+                email=f'{first.lower()}.{last.lower()}@example.com',
+                job_title='Teacher',
+                department='teaching',
+                phone='03000000000',
+                role='teacher',
+                status='active',
+            )
+
+    def test_room_endpoint_persists_capacity_and_type(self):
+        response = self._post_json(
+            'api/timetable/rooms/',
+            {
+                'name': 'Science Lab',
+                'code': 'LAB-01',
+                'room_type': 'science_lab',
+                'capacity': 28,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with schema_context(self.tenant.schema_name):
+            room = TimetableRoom.objects.get(name='Science Lab')
+        self.assertEqual(room.room_type, 'science_lab')
+        self.assertEqual(room.capacity, 28)
+
+    def test_room_names_are_case_insensitive_within_a_location(self):
+        created = self._post_json(
+            'api/timetable/rooms/',
+            {'name': 'Main Hall'},
+        )
+        duplicate = self._post_json(
+            'api/timetable/rooms/',
+            {'name': 'main hall'},
+        )
+
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(duplicate.status_code, 409)
+
+    def test_weekly_target_must_fit_complete_lesson_blocks(self):
+        with schema_context(self.tenant.schema_name):
+            school_class = SchoolClass.objects.create(name='Grade 6', section='A')
+            subject = Subject.objects.create(name='Science')
+            class_subject = ClassSubject.objects.create(
+                school_class=school_class,
+                subject=subject,
+            )
+
+        invalid = self._post_json(
+            'api/timetable/load-targets/',
+            {
+                'class_id': school_class.id,
+                'targets': [{
+                    'class_subject_id': class_subject.id,
+                    'weekly_periods': 5,
+                    'periods_per_lesson': 2,
+                }],
+            },
+        )
+
+        self.assertEqual(invalid.status_code, 400)
+        class_subject.refresh_from_db()
+        self.assertEqual(class_subject.weekly_periods, 0)
+
+        valid = self._post_json(
+            'api/timetable/load-targets/',
+            {
+                'class_id': school_class.id,
+                'targets': [{
+                    'class_subject_id': class_subject.id,
+                    'weekly_periods': 6,
+                    'periods_per_lesson': 2,
+                }],
+            },
+        )
+
+        self.assertEqual(valid.status_code, 200)
+        class_subject.refresh_from_db()
+        self.assertEqual(class_subject.weekly_periods, 6)
+        self.assertEqual(class_subject.periods_per_lesson, 2)
+
+    def test_teacher_availability_rules_cannot_overlap(self):
+        teacher = self._make_teacher('Sana', 'Teacher')
+        first = self._post_json(
+            'api/timetable/teacher-availability/',
+            {
+                'teacher_id': teacher.id,
+                'day': 0,
+                'start': '08:00',
+                'end': '09:00',
+                'reason': 'Part time',
+            },
+        )
+        overlapping = self._post_json(
+            'api/timetable/teacher-availability/',
+            {
+                'teacher_id': teacher.id,
+                'day': 0,
+                'start': '08:45',
+                'end': '09:30',
+            },
+        )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(overlapping.status_code, 409)
+        with schema_context(self.tenant.schema_name):
+            self.assertEqual(TimetableTeacherAvailability.objects.count(), 1)
+
+    def test_room_overlap_is_reported_and_prevents_publication(self):
+        with schema_context(self.tenant.schema_name):
+            first_class = SchoolClass.objects.create(name='Grade 7', section='A')
+            second_class = SchoolClass.objects.create(name='Grade 8', section='A')
+            first_teacher = self._make_teacher('Ayesha', 'Khan')
+            second_teacher = self._make_teacher('Bilal', 'Ahmed')
+            first_subject = Subject.objects.create(name='Biology')
+            second_subject = Subject.objects.create(name='Chemistry')
+            ClassSubject.objects.create(
+                school_class=first_class,
+                subject=first_subject,
+                teacher=first_teacher,
+            )
+            ClassSubject.objects.create(
+                school_class=second_class,
+                subject=second_subject,
+                teacher=second_teacher,
+            )
+            label = ScheduleLabel.objects.create(name='Main')
+            timetable = PeriodsTimetable.objects.create(
+                title='Main school day',
+                label=label,
+                days=[{
+                    'day_of_week': 0,
+                    'day_label': 'Monday',
+                    'start': '08:00',
+                    'end': '09:00',
+                    'periods_count': 1,
+                    'periods': [{
+                        'order': 1,
+                        'start': '08:00',
+                        'end': '09:00',
+                        'duration': 60,
+                        'is_break': False,
+                    }],
+                }],
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=first_class,
+                timetable=timetable,
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=second_class,
+                timetable=timetable,
+            )
+            room = TimetableRoom.objects.create(name='Shared Lab')
+            PeriodTeacherAssignment.objects.create(
+                school_class=first_class,
+                day_of_week=0,
+                period_order=1,
+                subject=first_subject,
+                teacher=first_teacher,
+                room=room,
+            )
+            PeriodTeacherAssignment.objects.create(
+                school_class=second_class,
+                day_of_week=0,
+                period_order=1,
+                subject=second_subject,
+                teacher=second_teacher,
+                room=room,
+            )
+
+        audit = self.client.get(self.url('api/timetable/validate/'))
+        self.assertEqual(audit.status_code, 200)
+        self.assertIn('room_overlap', {
+            issue['code'] for issue in audit.json()['issues']
+        })
+
+        publish = self._post_json(
+            'api/timetable/publications/',
+            {'title': '2026-27', 'academic_year': '2026-2027'},
+        )
+
+        self.assertEqual(publish.status_code, 409)
+        with schema_context(self.tenant.schema_name):
+            self.assertEqual(TimetablePublication.objects.count(), 0)
+
+    def test_publication_stores_a_retrievable_schedule_snapshot(self):
+        with schema_context(self.tenant.schema_name):
+            school_class = SchoolClass.objects.create(
+                name='Grade 5',
+                section='A',
+            )
+            teacher = self._make_teacher('Mina', 'Iqbal')
+            subject = Subject.objects.create(name='Mathematics')
+            ClassSubject.objects.create(
+                school_class=school_class,
+                subject=subject,
+                teacher=teacher,
+            )
+            label = ScheduleLabel.objects.create(name='Primary')
+            timetable = PeriodsTimetable.objects.create(
+                title='Primary day',
+                label=label,
+                days=[{
+                    'day_of_week': 0,
+                    'day_label': 'Monday',
+                    'start': '08:00',
+                    'end': '08:45',
+                    'periods_count': 1,
+                    'periods': [{
+                        'order': 1,
+                        'start': '08:00',
+                        'end': '08:45',
+                        'duration': 45,
+                        'is_break': False,
+                    }],
+                }],
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=school_class,
+                timetable=timetable,
+            )
+            room = TimetableRoom.objects.create(name='Room 5')
+            PeriodTeacherAssignment.objects.create(
+                school_class=school_class,
+                day_of_week=0,
+                period_order=1,
+                subject=subject,
+                teacher=teacher,
+                room=room,
+            )
+
+        response = self._post_json(
+            'api/timetable/publications/',
+            {'title': 'Approved timetable', 'academic_year': '2026-2027'},
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        publication_id = response.json()['publication']['id']
+        detail = self.client.get(
+            self.url(f'api/timetable/publications/{publication_id}/'),
+        )
+
+        self.assertEqual(detail.status_code, 200)
+        snapshot = detail.json()['publication']['snapshot']
+        self.assertEqual(len(snapshot), 1)
+        self.assertEqual(snapshot[0]['subject'], 'Mathematics')
+        self.assertEqual(snapshot[0]['teacher'], teacher.full_name)
+        self.assertEqual(snapshot[0]['room'], 'Room 5')
+
+    def test_empty_school_cannot_publish_an_empty_schedule(self):
+        response = self._post_json(
+            'api/timetable/publications/',
+            {'title': 'Empty timetable', 'academic_year': '2026-2027'},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('no_active_classes', {
+            issue['code'] for issue in response.json()['issues']
+        })
 
 class SaveDaySchedulesTests(TimetableAPITestBase):
 

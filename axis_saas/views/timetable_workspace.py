@@ -1,0 +1,980 @@
+import json
+import logging
+from datetime import datetime
+
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.http import JsonResponse
+from django.views.decorators.http import require_http_methods
+from django_tenants.utils import schema_context
+
+from ..models import (
+    ClassSubject,
+    ClassTimetableAssignment,
+    PeriodTeacherAssignment,
+    SchoolClass,
+    Staff,
+    TimetablePublication,
+    TimetableRoom,
+    TimetableTeacherAvailability,
+    WingCategory,
+)
+from ..utils.class_display import get_class_display_name
+from .assign_teachers import (
+    _class_period_slots,
+    _schedule_slots_conflict,
+)
+from .helpers import (
+    get_tenant,
+    require_school_feature,
+    require_tenant_type,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _read_json_object(request):
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None, JsonResponse(
+            {'success': False, 'error': 'Request body must be valid JSON.'},
+            status=400,
+        )
+    if not isinstance(data, dict):
+        return None, JsonResponse({
+            'success': False,
+            'error': 'Request body must be a JSON object.',
+        }, status=400)
+    return data, None
+
+
+def _room_payload(room):
+    return {
+        'id': room.id,
+        'name': room.name,
+        'code': room.code,
+        'room_type': room.room_type,
+        'room_type_label': room.get_room_type_display(),
+        'capacity': room.capacity,
+        'wing_category_id': room.wing_category_id,
+        'wing_category_name': room.wing_category.name if room.wing_category_id else '',
+        'is_active': room.is_active,
+    }
+
+
+@require_http_methods(['GET', 'POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_rooms(request, schema_name):
+    with schema_context(schema_name):
+        if request.method == 'GET':
+            queryset = TimetableRoom.objects.select_related('wing_category')
+            class_id = request.GET.get('class_id')
+            if class_id:
+                try:
+                    school_class = SchoolClass.objects.get(
+                        pk=int(class_id), is_active=True,
+                    )
+                except (TypeError, ValueError, SchoolClass.DoesNotExist):
+                    return JsonResponse({
+                        'success': False,
+                        'error': 'Class not found or inactive.',
+                    }, status=404)
+                parent_map = dict(
+                    WingCategory.objects.values_list('id', 'parent_id'),
+                )
+                rooms = [
+                    room for room in queryset.select_related('wing_category')
+                    if _category_is_related(
+                        room.wing_category_id,
+                        school_class.wing_category_id,
+                        parent_map,
+                    )
+                ]
+                return JsonResponse({
+                    'success': True,
+                    'rooms': [_room_payload(room) for room in rooms],
+                })
+            rooms = [_room_payload(room) for room in queryset.select_related(
+                'wing_category',
+            ).order_by(
+                'wing_category__name', 'name',
+            )]
+            return JsonResponse({'success': True, 'rooms': rooms})
+
+        data, error_response = _read_json_object(request)
+        if error_response:
+            return error_response
+        name = (data.get('name') or '').strip()
+        code = (data.get('code') or '').strip()
+        room_type = data.get('room_type') or 'classroom'
+        capacity_raw = data.get('capacity')
+        category_raw = data.get('wing_category_id')
+        room_id = data.get('id')
+
+        if not name or len(name) > 100:
+            return JsonResponse({
+                'success': False,
+                'error': 'Room name is required and must be at most 100 characters.',
+            }, status=400)
+        if len(code) > 30:
+            return JsonResponse({
+                'success': False,
+                'error': 'Room code must be at most 30 characters.',
+            }, status=400)
+        if room_type not in dict(TimetableRoom.ROOM_TYPES):
+            return JsonResponse({
+                'success': False,
+                'error': 'Choose a valid room type.',
+            }, status=400)
+        try:
+            capacity = int(capacity_raw) if capacity_raw not in (None, '') else None
+        except (TypeError, ValueError):
+            return JsonResponse({
+                'success': False,
+                'error': 'Capacity must be a whole number.',
+            }, status=400)
+        if capacity is not None and capacity < 1:
+            return JsonResponse({
+                'success': False,
+                'error': 'Capacity must be at least one.',
+            }, status=400)
+        try:
+            category_id = int(category_raw) if category_raw not in (None, '') else None
+        except (TypeError, ValueError):
+            return JsonResponse({
+                'success': False,
+                'error': 'Choose a valid campus or wing.',
+            }, status=400)
+
+        with transaction.atomic():
+            room = None
+            if room_id not in (None, ''):
+                try:
+                    room = TimetableRoom.objects.select_for_update().get(pk=int(room_id))
+                except (TypeError, ValueError, TimetableRoom.DoesNotExist):
+                    return JsonResponse({
+                        'success': False,
+                        'error': 'Room not found.',
+                    }, status=404)
+            category = None
+            if category_id is not None:
+                try:
+                    category = WingCategory.objects.get(
+                        pk=category_id, is_active=True,
+                    )
+                except WingCategory.DoesNotExist:
+                    return JsonResponse({
+                        'success': False,
+                        'error': 'Campus or wing not found or inactive.',
+                    }, status=404)
+            duplicate = TimetableRoom.objects.filter(
+                name__iexact=name,
+                wing_category=category,
+            )
+            if room is not None:
+                duplicate = duplicate.exclude(pk=room.pk)
+            if duplicate.exists():
+                return JsonResponse({
+                    'success': False,
+                    'error': 'A room with this name already exists at that location.',
+                }, status=409)
+            if room is None:
+                room = TimetableRoom()
+            room.name = name
+            room.code = code
+            room.room_type = room_type
+            room.capacity = capacity
+            room.wing_category = category
+            room.is_active = data.get('is_active', room.is_active if room.pk else True) is True
+            try:
+                with transaction.atomic():
+                    room.save()
+            except IntegrityError:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'A room with this name already exists at that location.',
+                }, status=409)
+        return JsonResponse({'success': True, 'room': _room_payload(room)})
+
+
+@require_http_methods(['POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_room_archive(request, schema_name):
+    data, error_response = _read_json_object(request)
+    if error_response:
+        return error_response
+    try:
+        room_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        return JsonResponse({
+            'success': False,
+            'error': 'A valid room ID is required.',
+        }, status=400)
+    with schema_context(schema_name), transaction.atomic():
+        try:
+            room = TimetableRoom.objects.select_for_update().get(pk=room_id)
+        except TimetableRoom.DoesNotExist:
+            return JsonResponse({
+                'success': False,
+                'error': 'Room not found.',
+            }, status=404)
+        room.is_active = False
+        room.save(update_fields=['is_active', 'updated_at'])
+    return JsonResponse({'success': True})
+
+
+def _clock_minutes(value):
+    return value.hour * 60 + value.minute
+
+
+@require_http_methods(['GET', 'POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_teacher_availability(request, schema_name):
+    with schema_context(schema_name):
+        if request.method == 'GET':
+            queryset = TimetableTeacherAvailability.objects.filter(
+                is_active=True,
+            ).select_related('teacher')
+            teacher_id = request.GET.get('teacher_id')
+            if teacher_id:
+                try:
+                    queryset = queryset.filter(teacher_id=int(teacher_id))
+                except (TypeError, ValueError):
+                    return JsonResponse({
+                        'success': False,
+                        'error': 'Choose a valid teacher.',
+                    }, status=400)
+            return JsonResponse({
+                'success': True,
+                'availability': [{
+                    'id': row.id,
+                    'teacher_id': row.teacher_id,
+                    'teacher': row.teacher.full_name,
+                    'day': row.day_of_week,
+                    'day_name': row.get_day_of_week_display(),
+                    'start': row.start_time.strftime('%H:%M'),
+                    'end': row.end_time.strftime('%H:%M'),
+                    'reason': row.reason,
+                } for row in queryset],
+            })
+
+        data, error_response = _read_json_object(request)
+        if error_response:
+            return error_response
+        try:
+            teacher_id = int(data.get('teacher_id'))
+            day = int(data.get('day'))
+            start = datetime.strptime(data.get('start', ''), '%H:%M').time()
+            end = datetime.strptime(data.get('end', ''), '%H:%M').time()
+        except (TypeError, ValueError):
+            return JsonResponse({
+                'success': False,
+                'error': 'Teacher, day, and valid start/end times are required.',
+            }, status=400)
+        if day not in dict(TimetableTeacherAvailability.DAY_CHOICES):
+            return JsonResponse({
+                'success': False,
+                'error': 'Choose a valid weekday.',
+            }, status=400)
+        if start >= end:
+            return JsonResponse({
+                'success': False,
+                'error': 'Unavailable start time must be before end time.',
+            }, status=400)
+        reason = (data.get('reason') or '').strip()
+        if len(reason) > 150:
+            return JsonResponse({
+                'success': False,
+                'error': 'Reason must be at most 150 characters.',
+            }, status=400)
+
+        with transaction.atomic():
+            teacher = Staff.objects.select_for_update().filter(
+                pk=teacher_id, status='active',
+            ).first()
+            if teacher is None:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Active teacher not found.',
+                }, status=404)
+            new_interval = (_clock_minutes(start), _clock_minutes(end))
+            existing = TimetableTeacherAvailability.objects.filter(
+                teacher=teacher,
+                day_of_week=day,
+                is_active=True,
+            )
+            if any(
+                new_interval[0] < _clock_minutes(row.end_time)
+                and _clock_minutes(row.start_time) < new_interval[1]
+                for row in existing
+            ):
+                return JsonResponse({
+                    'success': False,
+                    'error': 'This unavailable time overlaps an existing rule for the teacher.',
+                }, status=409)
+            row = TimetableTeacherAvailability.objects.create(
+                teacher=teacher,
+                day_of_week=day,
+                start_time=start,
+                end_time=end,
+                reason=reason,
+            )
+        return JsonResponse({
+            'success': True,
+            'availability': {
+                'id': row.id,
+                'teacher': teacher.full_name,
+                'day_name': row.get_day_of_week_display(),
+                'start': start.strftime('%H:%M'),
+                'end': end.strftime('%H:%M'),
+                'reason': row.reason,
+            },
+        }, status=201)
+
+
+@require_http_methods(['POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_teacher_availability_delete(request, schema_name):
+    data, error_response = _read_json_object(request)
+    if error_response:
+        return error_response
+    try:
+        availability_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        return JsonResponse({
+            'success': False,
+            'error': 'A valid availability ID is required.',
+        }, status=400)
+    with schema_context(schema_name), transaction.atomic():
+        deleted, _ = TimetableTeacherAvailability.objects.filter(
+            pk=availability_id,
+        ).delete()
+    if not deleted:
+        return JsonResponse({
+            'success': False,
+            'error': 'Availability rule not found.',
+        }, status=404)
+    return JsonResponse({'success': True})
+
+
+@require_http_methods(['GET', 'POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_load_targets(request, schema_name):
+    with schema_context(schema_name):
+        if request.method == 'GET':
+            try:
+                class_id = int(request.GET.get('class_id'))
+                school_class = SchoolClass.objects.get(
+                    pk=class_id, is_active=True,
+                )
+            except (TypeError, ValueError, SchoolClass.DoesNotExist):
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Class not found or inactive.',
+                }, status=404)
+            rows = ClassSubject.objects.filter(
+                school_class=school_class,
+                is_active=True,
+            ).select_related('subject', 'teacher').order_by('subject__name')
+            return JsonResponse({
+                'success': True,
+                'targets': [{
+                    'class_subject_id': row.id,
+                    'subject_id': row.subject_id,
+                    'subject': row.subject.name,
+                    'teacher_id': row.teacher_id,
+                    'teacher': row.teacher.full_name if row.teacher_id else '',
+                    'weekly_periods': row.weekly_periods,
+                    'periods_per_lesson': row.periods_per_lesson,
+                } for row in rows],
+            })
+
+        data, error_response = _read_json_object(request)
+        if error_response:
+            return error_response
+        targets = data.get('targets')
+        if not isinstance(targets, list):
+            return JsonResponse({
+                'success': False,
+                'error': 'targets must be a list.',
+            }, status=400)
+        parsed = []
+        seen_ids = set()
+        for item in targets:
+            if not isinstance(item, dict):
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Every target must be an object.',
+                }, status=400)
+            try:
+                row_id = int(item.get('class_subject_id'))
+                weekly_periods = int(item.get('weekly_periods'))
+                periods_per_lesson = int(item.get('periods_per_lesson', 1))
+            except (TypeError, ValueError):
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Target values must be whole numbers.',
+                }, status=400)
+            if row_id in seen_ids:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'A subject target was submitted more than once.',
+                }, status=400)
+            seen_ids.add(row_id)
+            if not 0 <= weekly_periods <= 60:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Weekly periods must be between 0 and 60.',
+                }, status=400)
+            if not 1 <= periods_per_lesson <= 4:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Periods per lesson must be between 1 and 4.',
+                }, status=400)
+            if weekly_periods and weekly_periods % periods_per_lesson:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Weekly periods must be divisible by periods per lesson.',
+                }, status=400)
+            parsed.append((row_id, weekly_periods, periods_per_lesson))
+
+        class_id = data.get('class_id')
+        try:
+            class_id = int(class_id)
+        except (TypeError, ValueError):
+            return JsonResponse({
+                'success': False,
+                'error': 'A valid class ID is required.',
+            }, status=400)
+        with transaction.atomic():
+            school_class = SchoolClass.objects.select_for_update().filter(
+                pk=class_id, is_active=True,
+            ).first()
+            if school_class is None:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'Class not found or inactive.',
+                }, status=404)
+            rows = {
+                row.id: row
+                for row in ClassSubject.objects.select_for_update().filter(
+                    school_class=school_class,
+                    is_active=True,
+                    id__in=seen_ids,
+                )
+            }
+            if rows.keys() != seen_ids:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'One or more subject assignments do not belong to this class.',
+                }, status=400)
+            for row_id, weekly_periods, periods_per_lesson in parsed:
+                row = rows[row_id]
+                row.weekly_periods = weekly_periods
+                row.periods_per_lesson = periods_per_lesson
+            ClassSubject.objects.bulk_update(
+                rows.values(),
+                ['weekly_periods', 'periods_per_lesson'],
+            )
+        return JsonResponse({'success': True})
+
+
+def _category_is_related(left_id, right_id, parent_map):
+    if not left_id:
+        return True
+    if not right_id:
+        return False
+
+    def ancestors(category_id):
+        found = set()
+        current_id = category_id
+        while current_id and current_id not in found:
+            found.add(current_id)
+            current_id = parent_map.get(current_id)
+        return found
+
+    return left_id in ancestors(right_id) or right_id in ancestors(left_id)
+
+
+def _timetable_audit(schema_name, tenant_type):
+    with schema_context(schema_name):
+        category_parent_map = dict(
+            WingCategory.objects.values_list('id', 'parent_id'),
+        )
+        classes = list(
+            SchoolClass.objects.filter(is_active=True)
+            .select_related('wing_category')
+            .annotate(active_student_count=Count(
+                'students',
+                filter=Q(students__status='active'),
+            ))
+            .order_by('name', 'section')
+        )
+        class_ids = {row.id for row in classes}
+        slot_map = _class_period_slots(class_ids)
+        assignments = list(
+            PeriodTeacherAssignment.objects
+            .filter(school_class_id__in=class_ids, subject__isnull=False)
+            .select_related(
+                'school_class', 'school_class__wing_category', 'subject',
+                'teacher', 'room', 'room__wing_category',
+            )
+            .order_by('day_of_week', 'period_order', 'id')
+        )
+        class_subjects = {
+            (row.school_class_id, row.subject_id): row
+            for row in ClassSubject.objects.filter(
+                school_class_id__in=class_ids,
+                is_active=True,
+            ).select_related('teacher', 'subject')
+        }
+        teacher_ids = {
+            row.teacher_id for row in class_subjects.values()
+            if row.teacher_id
+        } | {
+            row.teacher_id for row in assignments if row.teacher_id
+        }
+        unavailable_by_teacher_day = {}
+        for unavailable in TimetableTeacherAvailability.objects.filter(
+            teacher_id__in=teacher_ids,
+            is_active=True,
+        ).select_related('teacher'):
+            unavailable_by_teacher_day.setdefault(
+                (unavailable.teacher_id, unavailable.day_of_week), [],
+            ).append((
+                _clock_minutes(unavailable.start_time),
+                _clock_minutes(unavailable.end_time),
+                unavailable.reason,
+            ))
+        issues = []
+        if not classes:
+            issues.append({
+                'severity': 'error',
+                'code': 'no_active_classes',
+                'message': 'Add at least one active class before publishing a timetable.',
+            })
+        valid_entries = []
+        for assignment in assignments:
+            school_class = assignment.school_class
+            key = (assignment.day_of_week, assignment.period_order)
+            intervals = slot_map.get(school_class.id, {}).get(key, set())
+            class_name = get_class_display_name(
+                school_class, tenant_type,
+            )
+            if not intervals:
+                issues.append({
+                    'severity': 'error',
+                    'code': 'invalid_slot',
+                    'message': (
+                        f'{class_name}: {assignment.get_day_of_week_display()} '
+                        f'period {assignment.period_order} is not in its assigned timetable.'
+                    ),
+                    'class_id': school_class.id,
+                })
+                continue
+            class_subject = class_subjects.get(
+                (school_class.id, assignment.subject_id),
+            )
+            teacher = class_subject.teacher if class_subject else assignment.teacher
+            if class_subject is None or teacher is None or teacher.status != 'active':
+                issues.append({
+                    'severity': 'error',
+                    'code': 'unassigned_teacher',
+                    'message': f'{class_name}: {assignment.subject.name} has no active assigned teacher.',
+                    'class_id': school_class.id,
+                    'subject_id': assignment.subject_id,
+                })
+                continue
+            unavailable = unavailable_by_teacher_day.get(
+                (teacher.id, assignment.day_of_week), [],
+            )
+            blocked_intervals = [
+                (start, end) for start, end, _ in unavailable
+            ]
+            if unavailable and (
+                not intervals
+                or any(
+                    start < occupied_end and occupied_start < end
+                    for occupied_start, occupied_end in intervals
+                    for start, end in blocked_intervals
+                )
+            ):
+                reasons = ', '.join(
+                    reason for _, _, reason in unavailable if reason
+                )
+                issues.append({
+                    'severity': 'error',
+                    'code': 'teacher_unavailable',
+                    'message': (
+                        f'{teacher.full_name} is unavailable during '
+                        f'{assignment.get_day_of_week_display()} period '
+                        f'{assignment.period_order}'
+                        + (f' ({reasons})' if reasons else '.')
+                    ),
+                    'class_id': school_class.id,
+                    'teacher_id': teacher.id,
+                    'day': assignment.day_of_week,
+                    'period': assignment.period_order,
+                })
+            room = assignment.room
+            if room and not room.is_active:
+                issues.append({
+                    'severity': 'error',
+                    'code': 'inactive_room',
+                    'message': f'{class_name}: {room.name} is archived but still assigned.',
+                    'class_id': school_class.id,
+                    'room_id': room.id,
+                })
+            if room and not _category_is_related(
+                room.wing_category_id,
+                school_class.wing_category_id,
+                category_parent_map,
+            ):
+                issues.append({
+                    'severity': 'error',
+                    'code': 'room_campus_mismatch',
+                    'message': f'{class_name}: {room.name} is outside this class campus/wing.',
+                    'class_id': school_class.id,
+                    'room_id': room.id,
+                })
+            if room and room.capacity:
+                enrollment = school_class.active_student_count
+                if enrollment > room.capacity:
+                    issues.append({
+                        'severity': 'error',
+                        'code': 'room_capacity',
+                        'message': (
+                            f'{class_name}: {room.name} seats {room.capacity}, '
+                            f'but the class has {enrollment} active students.'
+                        ),
+                        'class_id': school_class.id,
+                        'room_id': room.id,
+                    })
+            valid_entries.append({
+                'assignment': assignment,
+                'class_subject': class_subject,
+                'teacher': teacher,
+                'room': room,
+                'intervals': intervals,
+                'class_name': class_name,
+            })
+
+        for index, entry in enumerate(valid_entries):
+            assignment = entry['assignment']
+            for other in valid_entries[index + 1:]:
+                other_assignment = other['assignment']
+                if not _schedule_slots_conflict(
+                    assignment.day_of_week,
+                    assignment.period_order,
+                    entry['intervals'],
+                    other_assignment.day_of_week,
+                    other_assignment.period_order,
+                    other['intervals'],
+                ):
+                    continue
+                conflicts = []
+                if assignment.school_class_id == other_assignment.school_class_id:
+                    conflicts.append((
+                        'class_overlap',
+                        f'{entry["class_name"]} has two lessons at the same time.',
+                    ))
+                if entry['teacher'].id == other['teacher'].id:
+                    conflicts.append((
+                        'teacher_overlap',
+                        f'{entry["teacher"].full_name} is double-booked: '
+                        f'{entry["class_name"]} and {other["class_name"]}.',
+                    ))
+                if (
+                    entry['room'] and other['room']
+                    and entry['room'].id == other['room'].id
+                ):
+                    conflicts.append((
+                        'room_overlap',
+                        f'{entry["room"].name} is double-booked: '
+                        f'{entry["class_name"]} and {other["class_name"]}.',
+                    ))
+                for code, message in conflicts:
+                    issues.append({
+                        'severity': 'error',
+                        'code': code,
+                        'message': message,
+                        'class_id': assignment.school_class_id,
+                        'day': assignment.day_of_week,
+                        'period': assignment.period_order,
+                    })
+
+        target_rows = list(
+            ClassSubject.objects.filter(
+                school_class_id__in=class_ids,
+                is_active=True,
+                weekly_periods__gt=0,
+            ).select_related('school_class', 'subject')
+        )
+        entries_by_subject = {}
+        for entry in valid_entries:
+            assignment = entry['assignment']
+            subject_days = entries_by_subject.setdefault(
+                (assignment.school_class_id, assignment.subject_id), {},
+            )
+            subject_days.setdefault(assignment.day_of_week, []).append(entry)
+
+        for target in target_rows:
+            lesson_length = target.periods_per_lesson
+            if lesson_length <= 1:
+                continue
+            for day, day_entries in entries_by_subject.get(
+                (target.school_class_id, target.subject_id), {},
+            ).items():
+                day_entries.sort(
+                    key=lambda entry: entry['assignment'].period_order,
+                )
+                run = []
+                runs = []
+                for entry in day_entries:
+                    if run:
+                        previous = run[-1]
+                        previous_assignment = previous['assignment']
+                        current_assignment = entry['assignment']
+                        adjacent = (
+                            current_assignment.period_order
+                            == previous_assignment.period_order + 1
+                            and any(
+                                end == start
+                                for _, end in previous['intervals']
+                                for start, _ in entry['intervals']
+                            )
+                        )
+                        if not adjacent:
+                            runs.append(run)
+                            run = []
+                    run.append(entry)
+                if run:
+                    runs.append(run)
+                broken_run = next(
+                    (len(period_run) for period_run in runs
+                     if len(period_run) % lesson_length),
+                    None,
+                )
+                if broken_run is not None:
+                    issues.append({
+                        'severity': 'error',
+                        'code': 'lesson_block_split',
+                        'message': (
+                            f'{get_class_display_name(target.school_class, tenant_type)}: '
+                            f'{target.subject.name} requires {lesson_length}-period '
+                            f'lessons, but a {broken_run}-period block is scheduled '
+                            f'on {dict(PeriodTeacherAssignment.DAY_CHOICES).get(day, day)}.'
+                        ),
+                        'class_id': target.school_class_id,
+                        'subject_id': target.subject_id,
+                        'day': day,
+                    })
+
+        actual_counts = {}
+        for assignment in assignments:
+            actual_counts[(assignment.school_class_id, assignment.subject_id)] = (
+                actual_counts.get(
+                    (assignment.school_class_id, assignment.subject_id), 0,
+                ) + 1
+            )
+        for target in target_rows:
+            actual = actual_counts.get(
+                (target.school_class_id, target.subject_id), 0,
+            )
+            if actual != target.weekly_periods:
+                issues.append({
+                    'severity': 'warning',
+                    'code': 'weekly_load_mismatch',
+                    'message': (
+                        f'{get_class_display_name(target.school_class, tenant_type)}: '
+                        f'{target.subject.name} has {actual}/{target.weekly_periods} '
+                        f'planned periods per week.'
+                    ),
+                    'class_id': target.school_class_id,
+                    'subject_id': target.subject_id,
+                })
+        assigned_class_ids = set(
+            ClassTimetableAssignment.objects.filter(
+                school_class_id__in=class_ids,
+            ).values_list('school_class_id', flat=True)
+        )
+        classes_with_lessons = {
+            entry['assignment'].school_class_id for entry in valid_entries
+        }
+        classes_without_schedule = [
+            get_class_display_name(school_class, tenant_type)
+            for school_class in classes
+            if school_class.id not in assigned_class_ids
+        ]
+        for school_class in classes:
+            if school_class.id not in assigned_class_ids:
+                issues.append({
+                    'severity': 'error',
+                    'code': 'class_missing_pattern',
+                    'message': (
+                        f'{get_class_display_name(school_class, tenant_type)} '
+                        'has no assigned period pattern.'
+                    ),
+                    'class_id': school_class.id,
+                })
+            elif school_class.id not in classes_with_lessons:
+                issues.append({
+                    'severity': 'error',
+                    'code': 'class_no_lessons',
+                    'message': (
+                        f'{get_class_display_name(school_class, tenant_type)} '
+                        'has a period pattern but no scheduled lessons.'
+                    ),
+                    'class_id': school_class.id,
+                })
+        return {
+            'issues': issues,
+            'entries': valid_entries,
+            'classes_without_schedule': classes_without_schedule,
+            'class_count': len(classes),
+            'entry_count': len(assignments),
+            'error_count': sum(issue['severity'] == 'error' for issue in issues),
+            'warning_count': sum(issue['severity'] == 'warning' for issue in issues),
+        }
+
+
+@require_http_methods(['GET'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_validate(request, schema_name):
+    tenant = get_tenant(request, schema_name)
+    audit = _timetable_audit(schema_name, tenant.tenant_type)
+    return JsonResponse({
+        'success': True,
+        'summary': {
+            'classes': audit['class_count'],
+            'scheduled_periods': audit['entry_count'],
+            'errors': audit['error_count'],
+            'warnings': audit['warning_count'],
+            'classes_without_schedule': audit['classes_without_schedule'],
+        },
+        'issues': audit['issues'],
+    })
+
+
+@require_http_methods(['GET', 'POST'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_publications(request, schema_name):
+    if request.method == 'GET':
+        with schema_context(schema_name):
+            publications = list(TimetablePublication.objects.all()[:20])
+        return JsonResponse({
+            'success': True,
+            'publications': [{
+                'id': row.id,
+                'title': row.title,
+                'academic_year': row.academic_year,
+                'entry_count': row.entry_count,
+                'published_by': row.published_by,
+                'published_at': row.published_at.isoformat(),
+            } for row in publications],
+        })
+
+    data, error_response = _read_json_object(request)
+    if error_response:
+        return error_response
+    title = (data.get('title') or '').strip()
+    academic_year = (data.get('academic_year') or '').strip()
+    if not title or len(title) > 120:
+        return JsonResponse({
+            'success': False,
+            'error': 'Publication name is required and must be at most 120 characters.',
+        }, status=400)
+    if len(academic_year) > 20:
+        return JsonResponse({
+            'success': False,
+            'error': 'Academic year must be at most 20 characters.',
+        }, status=400)
+
+    with transaction.atomic(), schema_context(schema_name):
+        tenant = get_tenant(request, schema_name)
+        audit = _timetable_audit(schema_name, tenant.tenant_type)
+        if audit['error_count']:
+            return JsonResponse({
+                'success': False,
+                'error': 'Resolve all timetable errors before publishing.',
+                'issues': audit['issues'],
+            }, status=409)
+        snapshot = []
+        for entry in audit['entries']:
+            assignment = entry['assignment']
+            intervals = sorted(entry['intervals'])
+            snapshot.append({
+                'class_id': assignment.school_class_id,
+                'class_name': entry['class_name'],
+                'day': assignment.day_of_week,
+                'period': assignment.period_order,
+                'intervals': [
+                    {'start_minute': interval[0], 'end_minute': interval[1]}
+                    for interval in intervals
+                ],
+                'subject_id': assignment.subject_id,
+                'subject': assignment.subject.name,
+                'teacher_id': entry['teacher'].id,
+                'teacher': entry['teacher'].full_name,
+                'room_id': entry['room'].id if entry['room'] else None,
+                'room': entry['room'].name if entry['room'] else '',
+                'campus_id': assignment.school_class.wing_category_id,
+                'campus': (
+                    assignment.school_class.wing_category.name
+                    if assignment.school_class.wing_category_id else ''
+                ),
+            })
+        publication = TimetablePublication.objects.create(
+            title=title,
+            academic_year=academic_year,
+            snapshot=snapshot,
+            entry_count=len(snapshot),
+            published_by=(
+                request.session.get('school_admin_username') or 'admin'
+            )[:150],
+        )
+    return JsonResponse({
+        'success': True,
+        'publication': {
+            'id': publication.id,
+            'title': publication.title,
+            'entry_count': publication.entry_count,
+            'published_at': publication.published_at.isoformat(),
+        },
+        'warnings': audit['warning_count'],
+    }, status=201)
+
+
+@require_http_methods(['GET'])
+@require_tenant_type(['school', 'wing_school', 'single_small_school'])
+@require_school_feature('timetable_management')
+def api_timetable_publication_detail(request, schema_name, publication_id):
+    with schema_context(schema_name):
+        publication = TimetablePublication.objects.filter(
+            pk=publication_id,
+        ).first()
+        if publication is None:
+            return JsonResponse({
+                'success': False,
+                'error': 'Published timetable version not found.',
+            }, status=404)
+        return JsonResponse({
+            'success': True,
+            'publication': {
+                'id': publication.id,
+                'title': publication.title,
+                'academic_year': publication.academic_year,
+                'entry_count': publication.entry_count,
+                'published_by': publication.published_by,
+                'published_at': publication.published_at.isoformat(),
+                'snapshot': publication.snapshot,
+            },
+        })

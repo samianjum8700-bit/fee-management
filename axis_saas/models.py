@@ -1088,6 +1088,14 @@ class ClassSubject(models.Model):
     subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='class_subjects')
     teacher = models.ForeignKey('Staff', on_delete=models.SET_NULL, null=True, blank=True, related_name='class_subjects', limit_choices_to={'status': 'active'})
     academic_year = models.CharField(max_length=20, blank=True, help_text="e.g., 2024-2025")
+    weekly_periods = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Target number of periods per week; zero means not configured.",
+    )
+    periods_per_lesson = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Adjacent periods required for each lesson.",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1095,6 +1103,20 @@ class ClassSubject(models.Model):
     class Meta:
         unique_together = ['school_class', 'subject']
         ordering = ['school_class', 'subject']
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(periods_per_lesson__gte=1),
+                name='class_subject_periods_per_lesson_positive',
+            ),
+            models.CheckConstraint(
+                check=models.Q(periods_per_lesson__lte=4),
+                name='class_subject_periods_per_lesson_max',
+            ),
+            models.CheckConstraint(
+                check=models.Q(weekly_periods__lte=60),
+                name='class_subject_weekly_periods_max',
+            ),
+        ]
 # ========== TIME-TABLE MANAGEMENT MODELS ==========
 
 class AcademicCalendar(models.Model):
@@ -1407,6 +1429,97 @@ class ClassTimetableAssignment(models.Model):
         return f"{self.school_class} -> {self.timetable.title}"
 
 
+class TimetableRoom(models.Model):
+    """A bookable teaching space, optionally restricted to a campus or wing."""
+    ROOM_TYPES = [
+        ('classroom', 'Classroom'),
+        ('science_lab', 'Science laboratory'),
+        ('computer_lab', 'Computer laboratory'),
+        ('library', 'Library'),
+        ('sports', 'Sports facility'),
+        ('other', 'Other'),
+    ]
+
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=30, blank=True)
+    room_type = models.CharField(
+        max_length=20, choices=ROOM_TYPES, default='classroom',
+    )
+    capacity = models.PositiveIntegerField(null=True, blank=True)
+    wing_category = models.ForeignKey(
+        'WingCategory',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='timetable_rooms',
+        help_text="Leave blank for a room shared across all campuses.",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['wing_category__name', 'name']
+        indexes = [
+            models.Index(fields=['is_active', 'room_type']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                Lower('name'),
+                'wing_category',
+                condition=models.Q(wing_category__isnull=False),
+                name='unique_scoped_timetable_room_name_ci',
+            ),
+            models.UniqueConstraint(
+                Lower('name'),
+                condition=models.Q(wing_category__isnull=True),
+                name='unique_shared_timetable_room_name_ci',
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class TimetableTeacherAvailability(models.Model):
+    """Recurring weekly time during which a teacher cannot be scheduled."""
+    DAY_CHOICES = [
+        (0, 'Monday'), (1, 'Tuesday'), (2, 'Wednesday'),
+        (3, 'Thursday'), (4, 'Friday'), (5, 'Saturday'), (6, 'Sunday'),
+    ]
+
+    teacher = models.ForeignKey(
+        'Staff',
+        on_delete=models.CASCADE,
+        related_name='timetable_unavailability',
+    )
+    day_of_week = models.PositiveSmallIntegerField(choices=DAY_CHOICES)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    reason = models.CharField(max_length=150, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['teacher__full_name', 'day_of_week', 'start_time']
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(start_time__lt=models.F('end_time')),
+                name='teacher_availability_positive_interval',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['teacher', 'day_of_week', 'is_active']),
+        ]
+
+    def __str__(self):
+        return (
+            f'{self.teacher} unavailable on '
+            f'{self.get_day_of_week_display()} {self.start_time}-{self.end_time}'
+        )
+
+
 # ========== PERIOD TEACHER ASSIGNMENTS (ASSIGN_TEACHERS_v1) ==========
 
 class PeriodTeacherAssignment(models.Model):
@@ -1436,6 +1549,13 @@ class PeriodTeacherAssignment(models.Model):
         null=True, blank=True,
         related_name='period_teacher_assignments',
     )
+    room = models.ForeignKey(
+        TimetableRoom,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='period_assignments',
+    )
     # ASSIGN_TEACHERS_HARDENING_V2: audit trail for admin actions.
     created_by = models.CharField(max_length=150, blank=True, default='')
     updated_by = models.CharField(max_length=150, blank=True, default='')
@@ -1449,6 +1569,22 @@ class PeriodTeacherAssignment(models.Model):
     def __str__(self):
         subject_name = self.subject.name if self.subject else '—'
         return f"{self.school_class} | D{self.day_of_week} P{self.period_order}: {subject_name}"
+
+
+class TimetablePublication(models.Model):
+    """Immutable snapshot of the timetable published to the school."""
+    title = models.CharField(max_length=120)
+    academic_year = models.CharField(max_length=20, blank=True)
+    snapshot = models.JSONField(default=list)
+    entry_count = models.PositiveIntegerField(default=0)
+    published_by = models.CharField(max_length=150, blank=True)
+    published_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-published_at', '-id']
+
+    def __str__(self):
+        return f"{self.title} ({self.published_at:%Y-%m-%d %H:%M})"
 
 
 # ========== SUBSTITUTE FIXTURES (SUBSTITUTE_FIXTURE_V1) ==========

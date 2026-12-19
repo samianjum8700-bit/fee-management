@@ -798,6 +798,8 @@ def api_delete_bunch(request, schema_name):
 
         _tt.delete()
         timetables = _load_timetables()
+    from .assign_teachers import _reconcile_period_teacher_assignments
+    _reconcile_period_teacher_assignments(schema_name)
     return JsonResponse({'success': True, 'timetables': timetables})
 
 
