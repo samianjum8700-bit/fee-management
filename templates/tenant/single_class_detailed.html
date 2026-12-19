@@ -1055,6 +1055,38 @@
     </div>
 </div>
 
+<!-- Current class period sheet -->
+<div class="section-card">
+    <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+        <div><h2>Weekly class timetable</h2><p class="page-desc">The current period sheet for this class.</p></div>
+        <button type="button" class="btn-manage-timetable" onclick="window.print()">Print timetable</button>
+    </div>
+    {% if class_weekly_days %}
+    <div class="table-responsive">
+        <table class="data-table">
+            <thead><tr><th>Day</th><th>Period</th><th>Time</th><th>Subject</th><th>Teacher</th><th>Room</th></tr></thead>
+            <tbody>
+                {% for day in class_weekly_days %}
+                    {% for period in day.periods %}
+                    <tr>
+                        {% if forloop.first %}<td rowspan="{{ day.periods|length }}"><strong>{{ day.name }}</strong></td>{% endif %}
+                        {% if period.is_break %}
+                            <td colspan="5"><em>Break · {{ period.start }}–{{ period.end }}</em></td>
+                        {% else %}
+                            <td>Period {{ period.order }}</td><td>{{ period.start }}–{{ period.end }}</td>
+                            <td>{{ period.subject|default:"Free period" }}</td><td>{{ period.teacher|default:"—" }}</td><td>{{ period.room|default:"—" }}</td>
+                        {% endif %}
+                    </tr>
+                    {% endfor %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="section-body"><p class="empty-inline">No period pattern is assigned to this class yet.</p></div>
+    {% endif %}
+</div>
+
 <!-- Subject Teachers -->
 <div class="section-card">
     <div class="section-header"><h2>Subject Teachers ({{ subject_assignments|length }})</h2></div>

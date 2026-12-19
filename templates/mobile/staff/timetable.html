@@ -1,0 +1,38 @@
+{% extends 'mobile/staff/base.html' %}
+{% block title %}My Timetable{% endblock %}
+{% block body %}
+<div class="card">
+    <h2>My weekly timetable</h2>
+    <p class="text-secondary">Your current lessons by day, class, subject, and bell time.</p>
+</div>
+{% if timetable_entries %}
+<div class="card" style="overflow-x:auto;">
+    <table style="width:100%; min-width:560px; border-collapse:collapse; text-align:left;">
+        <thead>
+            <tr>
+                <th style="padding:.65rem; border-bottom:1px solid var(--border);">Day</th>
+                <th style="padding:.65rem; border-bottom:1px solid var(--border);">Time</th>
+                <th style="padding:.65rem; border-bottom:1px solid var(--border);">Period</th>
+                <th style="padding:.65rem; border-bottom:1px solid var(--border);">Class</th>
+                <th style="padding:.65rem; border-bottom:1px solid var(--border);">Subject</th>
+                <th style="padding:.65rem; border-bottom:1px solid var(--border);">Room</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for entry in timetable_entries %}
+            <tr>
+                <td style="padding:.65rem; border-bottom:1px solid var(--border);">{{ entry.day_name }}</td>
+                <td style="padding:.65rem; border-bottom:1px solid var(--border);">{{ entry.start }}–{{ entry.end }}</td>
+                <td style="padding:.65rem; border-bottom:1px solid var(--border);">Period {{ entry.order }}</td>
+                <td style="padding:.65rem; border-bottom:1px solid var(--border);">{{ entry.class_name }}</td>
+                <td style="padding:.65rem; border-bottom:1px solid var(--border);">{{ entry.subject }}</td>
+                <td style="padding:.65rem; border-bottom:1px solid var(--border);">{{ entry.room|default:"—" }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="card"><p class="text-secondary">Your timetable is not available yet. Ask the school office to complete the current schedule.</p></div>
+{% endif %}
+{% endblock %}

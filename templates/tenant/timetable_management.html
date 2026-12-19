@@ -75,7 +75,11 @@
     .tt-step p { min-height:2.8em; margin:.25rem 0 .65rem; color:var(--muted); font-size:.83rem; }
     .tt-generator { border-color:color-mix(in srgb,var(--primary) 36%,var(--border)); background:color-mix(in srgb,var(--primary) 5%,var(--surface)); }
     .tt-dialog { border:1px solid var(--border); border-radius:.85rem; width:min(440px,calc(100vw - 2rem)); padding:1.2rem; background:var(--surface); color:var(--text); box-shadow:0 20px 70px #0004; }
+    .tt-dialog.wide { width:min(900px,calc(100vw - 2rem)); max-height:88vh; overflow:auto; }
     .tt-dialog::backdrop { background:#10182888; backdrop-filter:blur(2px); }
+    .tt-dialog-header { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; margin-bottom:.8rem; }
+    .tt-dialog-header h2 { margin:0; }
+    .tt-resource-actions { display:flex; gap:.6rem; flex-wrap:wrap; }
     .tt-toast { position:fixed; z-index:99999; right:1rem; bottom:1rem; max-width:min(420px,calc(100vw - 2rem)); background:#101828; color:#fff; border-radius:.65rem; padding:.8rem 1rem; box-shadow:0 8px 30px #0003; }
     .tt-toast[hidden] { display:none; }
     @media(max-width:850px) { .tt-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .tt-layout { grid-template-columns:1fr; } }
@@ -184,39 +188,16 @@
     </section>
 
     <section class="tt-panel" id="panel-periods" role="tabpanel" aria-labelledby="tab-periods" hidden>
-        <div class="tt-layout">
-            <article class="tt-card">
-                <h2 id="patternFormTitle">Create a weekly period pattern</h2>
-                <p class="tt-muted">Create a reusable bell-time pattern for a campus/shift. Saving it also creates or updates the matching weekly calendar, so no separate hidden setup is needed. Use a separate schedule group when bell times differ.</p>
-                <form id="patternForm">
-                    <input type="hidden" id="patternEditId">
-                    <div class="tt-form-grid">
-                        <label class="tt-field"><span class="tt-label">Pattern name</span><input class="tt-input" id="patternTitle" maxlength="150" required placeholder="e.g. Middle school week"></label>
-                        <label class="tt-field"><span class="tt-label">Schedule group</span><select class="tt-select" id="patternLabel"></select></label>
-                        <label class="tt-field"><span class="tt-label">Break duration (minutes)</span><input class="tt-input" id="patternBreakDuration" type="number" min="0" max="180" value="15"></label>
-                    </div>
-                    <div class="tt-action-row">
-                        <label class="tt-field" style="min-width:260px;flex:1"><span class="tt-label">Assign to classes (optional)</span><select class="tt-select" id="patternClasses" multiple size="4"></select></label>
-                        <label class="tt-check"><input id="replaceClassPatterns" type="checkbox"> Replace selected classes' existing patterns</label>
-                    </div>
-                    <h3>Working days</h3>
-                    <div class="tt-pattern-days" id="patternDays"></div>
-                    <div class="tt-action-row">
-                        <button class="tt-button primary" type="submit" id="savePattern">Save period pattern</button>
-                        <button class="tt-button" type="button" id="cancelPatternEdit" hidden>Cancel edit</button>
-                    </div>
-                </form>
-            </article>
-            <article class="tt-card">
-                <h2>Schedule groups</h2>
-                <p class="tt-muted">Groups let different campuses or grade bands use their own bell times.</p>
-                <form id="labelForm" class="tt-inline">
-                    <label class="tt-field" style="flex:1"><span class="tt-label">New group</span><input id="newLabel" class="tt-input" maxlength="50" placeholder="e.g. Senior campus" required></label>
-                    <button class="tt-button" type="submit">Add group</button>
-                </form>
-                <div id="labelList" class="tt-action-row"></div>
-            </article>
-        </div>
+        <article class="tt-card">
+            <div class="tt-inline" style="justify-content:space-between">
+                <div><h2>School days and bell times</h2><p class="tt-muted">Create one reusable pattern for each different school day/shift. Editing a saved pattern updates its assigned classes.</p></div>
+                <div class="tt-resource-actions">
+                    <button class="tt-button" type="button" id="openScheduleGroup">Manage schedule groups</button>
+                    <button class="tt-button primary" type="button" id="openPatternCreate">Create period pattern</button>
+                </div>
+            </div>
+            <div id="labelList" class="tt-action-row"></div>
+        </article>
         <article class="tt-card">
             <h2>Saved period patterns</h2>
             <div class="tt-table-wrap"><table class="tt-table">
@@ -225,67 +206,30 @@
             </table></div>
         </article>
         <article class="tt-card">
-            <h2>Class pattern assignments</h2>
-            <form method="post" action="{% url 'api_assign_timetable' schema_name=tenant.schema_name %}" class="tt-inline">
-                {% csrf_token %}
-                <label class="tt-field"><span class="tt-label">Class</span><select class="tt-select" name="class_id" required id="assignClass"></select></label>
-                <label class="tt-field"><span class="tt-label">Pattern</span><select class="tt-select" name="timetable_id" required id="assignPattern"></select></label>
-                <button class="tt-button primary" type="submit">Assign pattern</button>
-            </form>
+            <div class="tt-inline" style="justify-content:space-between"><div><h2>Class pattern assignments</h2><p class="tt-muted">Each class needs a pattern before you generate its weekly lessons.</p></div><button class="tt-button primary" type="button" id="openAssignPattern">Assign a pattern</button></div>
             <div id="classPatterns"></div>
         </article>
     </section>
 
     <section class="tt-panel" id="panel-resources" role="tabpanel" aria-labelledby="tab-resources" hidden>
-        <div class="tt-layout">
-            <article class="tt-card">
-                <h2 id="roomFormTitle">Add a room or teaching space</h2>
-                <form id="roomForm">
-                    <input type="hidden" id="roomId">
-                    <div class="tt-form-grid">
-                        <label class="tt-field"><span class="tt-label">Room name</span><input class="tt-input" id="roomName" maxlength="100" required placeholder="Science laboratory"></label>
-                        <label class="tt-field"><span class="tt-label">Room code</span><input class="tt-input" id="roomCode" maxlength="30" placeholder="LAB-01"></label>
-                        <label class="tt-field"><span class="tt-label">Room type</span><select class="tt-select" id="roomType"><option value="classroom">Classroom</option><option value="science_lab">Science laboratory</option><option value="computer_lab">Computer laboratory</option><option value="library">Library</option><option value="sports">Sports facility</option><option value="other">Other</option></select></label>
-                        <label class="tt-field"><span class="tt-label">Capacity (optional)</span><input class="tt-input" id="roomCapacity" type="number" min="1" step="1" placeholder="e.g. 32"></label>
-                        <label class="tt-field"><span class="tt-label">Campus / wing</span><select class="tt-select" id="roomCampus"><option value="">Shared across school</option>{% for campus in campuses %}<option value="{{ campus.id }}">{{ campus.name }}</option>{% endfor %}</select></label>
-                    </div>
-                    <label class="tt-check" style="margin-top:.7rem"><input type="checkbox" id="roomActive" checked> Room is active and bookable</label>
-                    <div class="tt-action-row"><button class="tt-button primary" type="submit" id="saveRoom">Save room</button><button class="tt-button" type="button" id="cancelRoomEdit" hidden>Cancel edit</button></div>
-                </form>
-            </article>
-            <article class="tt-card">
-                <h2>Rooms and facilities</h2>
-                <p class="tt-muted">Capacity is checked against active class enrolment. A room is reserved for only one overlapping lesson.</p>
-                <div class="tt-table-wrap"><table class="tt-table">
+        <article class="tt-card">
+            <div class="tt-inline" style="justify-content:space-between"><div><h2>Rooms and facilities</h2><p class="tt-muted">Rooms are optional; add them when lessons need a dedicated space. Conflicts and capacity are checked before publishing.</p></div><button class="tt-button primary" type="button" id="openRoomCreate">Add room</button></div>
+            <div class="tt-table-wrap"><table class="tt-table">
                     <thead><tr><th>Room</th><th>Type</th><th>Capacity</th><th>Campus / wing</th><th>Status</th><th></th></tr></thead>
                     <tbody id="roomRows"></tbody>
-                </table></div>
-            </article>
-        </div>
-        <article class="tt-card">
-            <h2>Weekly subject requirements</h2>
-            <p class="tt-muted">Set the target teaching periods for each class-subject. Double/triple periods must be scheduled as consecutive periods.</p>
-            <div class="tt-inline">
-                <label class="tt-field" style="min-width:260px"><span class="tt-label">Class</span><select class="tt-select" id="targetClass"></select></label>
-                <button class="tt-button" type="button" id="loadTargets">Load requirements</button>
-                <button class="tt-button primary" type="button" id="saveTargets">Save requirements</button>
-            </div>
-            <div class="tt-table-wrap" style="margin-top:.7rem"><table class="tt-table">
-                <thead><tr><th>Subject</th><th>Assigned teacher</th><th>Periods / week</th><th>Periods per lesson</th></tr></thead>
-                <tbody id="targetRows"><tr><td class="tt-empty" colspan="4">Choose a class to edit teaching requirements.</td></tr></tbody>
             </table></div>
         </article>
         <article class="tt-card">
-            <h2>Teacher unavailability</h2>
-            <p class="tt-muted">Add recurring weekly blocks when a teacher must not be assigned. The schedule editor, validation, and cover suggestions all respect these rules.</p>
-            <form id="availabilityForm" class="tt-form-grid">
-                <label class="tt-field"><span class="tt-label">Teacher</span><select class="tt-select" id="availabilityTeacher" required><option value="">Choose a teacher</option>{% for teacher in bootstrap.teachers %}<option value="{{ teacher.id }}">{{ teacher.name }}</option>{% endfor %}</select></label>
-                <label class="tt-field"><span class="tt-label">Day</span><select class="tt-select" id="availabilityDay">{% for value,label in days_of_week %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
-                <label class="tt-field"><span class="tt-label">Start time</span><input class="tt-input" id="availabilityStart" type="time" required></label>
-                <label class="tt-field"><span class="tt-label">End time</span><input class="tt-input" id="availabilityEnd" type="time" required></label>
-                <label class="tt-field"><span class="tt-label">Reason (optional)</span><input class="tt-input" id="availabilityReason" maxlength="150" placeholder="e.g. Part-time hours"></label>
-                <div class="tt-field"><span class="tt-label">&nbsp;</span><button class="tt-button primary" type="submit">Add unavailable time</button></div>
-            </form>
+            <div class="tt-inline" style="justify-content:space-between"><div><h2>Weekly subject requirements</h2><p class="tt-muted">Set how many periods each assigned subject needs weekly and whether lessons must be consecutive.</p></div>
+                <label class="tt-field" style="min-width:260px"><span class="tt-label">Class</span><select class="tt-select" id="targetClass"></select></label>
+            </div>
+            <div class="tt-table-wrap" style="margin-top:.7rem"><table class="tt-table">
+                <thead><tr><th>Subject</th><th>Assigned teacher</th><th>Periods / week</th><th>Lesson length</th><th></th></tr></thead>
+                <tbody id="targetRows"><tr><td class="tt-empty" colspan="5">Choose a class to edit teaching requirements.</td></tr></tbody>
+            </table></div>
+        </article>
+        <article class="tt-card">
+            <div class="tt-inline" style="justify-content:space-between"><div><h2>Teacher unavailability</h2><p class="tt-muted">Recurring blocks prevent lessons being assigned when a teacher is not available.</p></div><button class="tt-button primary" type="button" id="openAvailabilityCreate">Add unavailable time</button></div>
             <div class="tt-table-wrap" style="margin-top:.7rem"><table class="tt-table">
                 <thead><tr><th>Teacher</th><th>Day</th><th>Unavailable</th><th>Reason</th><th></th></tr></thead>
                 <tbody id="availabilityRows"><tr><td colspan="5" class="tt-empty">Loading teacher availability…</td></tr></tbody>
@@ -305,6 +249,81 @@
     </section>
 </main>
 
+<dialog id="patternDialog" class="tt-dialog wide">
+    <div class="tt-dialog-header"><div><h2 id="patternFormTitle">Create a weekly period pattern</h2><p class="tt-muted">Set the school's working days, bell times, lesson count, and break.</p></div><button class="tt-button" type="button" data-close-dialog="patternDialog" aria-label="Close">Close</button></div>
+    <form id="patternForm">
+        <input type="hidden" id="patternEditId">
+        <div class="tt-form-grid">
+            <label class="tt-field"><span class="tt-label">Pattern name</span><input class="tt-input" id="patternTitle" maxlength="150" required placeholder="e.g. Morning shift"></label>
+            <label class="tt-field"><span class="tt-label">Schedule group</span><select class="tt-select" id="patternLabel"></select></label>
+            <label class="tt-field"><span class="tt-label">Break duration (minutes)</span><input class="tt-input" id="patternBreakDuration" type="number" min="0" max="180" value="15"></label>
+        </div>
+        <div class="tt-action-row">
+            <label class="tt-field" style="min-width:260px;flex:1"><span class="tt-label">Assign to classes (optional)</span><select class="tt-select" id="patternClasses" multiple size="4"></select></label>
+            <label class="tt-check"><input id="replaceClassPatterns" type="checkbox"> Replace selected classes' existing patterns</label>
+        </div>
+        <h3>Working days</h3>
+        <div class="tt-pattern-days" id="patternDays"></div>
+        <div class="tt-action-row"><button class="tt-button primary" type="submit" id="savePattern">Save period pattern</button><button class="tt-button" type="button" id="cancelPatternEdit" hidden>Cancel edit</button></div>
+    </form>
+</dialog>
+<dialog id="scheduleGroupDialog" class="tt-dialog">
+    <div class="tt-dialog-header"><div><h2>Schedule groups</h2><p class="tt-muted">Use groups to separate different campus or shift bell times.</p></div><button class="tt-button" type="button" data-close-dialog="scheduleGroupDialog">Close</button></div>
+    <form id="labelForm" class="tt-inline">
+        <input type="hidden" id="labelEditId">
+        <input type="hidden" id="labelEditOldName">
+        <label class="tt-field" style="flex:1"><span class="tt-label">New group</span><input id="newLabel" class="tt-input" maxlength="50" placeholder="e.g. Senior campus" required></label>
+        <button class="tt-button primary" type="submit" id="labelSaveButton">Add group</button>
+    </form>
+    <div id="labelDialogList" class="tt-action-row"></div>
+</dialog>
+<dialog id="assignPatternDialog" class="tt-dialog">
+    <div class="tt-dialog-header"><div><h2>Assign period pattern</h2><p class="tt-muted">Choose the class and its school-week pattern.</p></div><button class="tt-button" type="button" data-close-dialog="assignPatternDialog">Close</button></div>
+    <form method="post" action="{% url 'api_assign_timetable' schema_name=tenant.schema_name %}" class="tt-form-grid">
+        {% csrf_token %}
+        <label class="tt-field"><span class="tt-label">Class</span><select class="tt-select" name="class_id" required id="assignClass"></select></label>
+        <label class="tt-field"><span class="tt-label">Pattern</span><select class="tt-select" name="timetable_id" required id="assignPattern"></select></label>
+        <div class="tt-action-row"><button class="tt-button primary" type="submit">Assign pattern</button></div>
+    </form>
+</dialog>
+<dialog id="roomDialog" class="tt-dialog wide">
+    <div class="tt-dialog-header"><div><h2 id="roomFormTitle">Add a room or teaching space</h2><p class="tt-muted">Add specialist rooms when they need to be reserved for lessons.</p></div><button class="tt-button" type="button" data-close-dialog="roomDialog">Close</button></div>
+    <form id="roomForm">
+        <input type="hidden" id="roomId">
+        <div class="tt-form-grid">
+            <label class="tt-field"><span class="tt-label">Room name</span><input class="tt-input" id="roomName" maxlength="100" required placeholder="Science laboratory"></label>
+            <label class="tt-field"><span class="tt-label">Room code</span><input class="tt-input" id="roomCode" maxlength="30" placeholder="LAB-01"></label>
+            <label class="tt-field"><span class="tt-label">Room type</span><select class="tt-select" id="roomType"><option value="classroom">Classroom</option><option value="science_lab">Science laboratory</option><option value="computer_lab">Computer laboratory</option><option value="library">Library</option><option value="sports">Sports facility</option><option value="other">Other</option></select></label>
+            <label class="tt-field"><span class="tt-label">Capacity (optional)</span><input class="tt-input" id="roomCapacity" type="number" min="1" step="1" placeholder="e.g. 32"></label>
+            <label class="tt-field"><span class="tt-label">Campus / wing</span><select class="tt-select" id="roomCampus"><option value="">Shared across school</option>{% for campus in campuses %}<option value="{{ campus.id }}">{{ campus.name }}</option>{% endfor %}</select></label>
+        </div>
+        <label class="tt-check" style="margin-top:.7rem"><input type="checkbox" id="roomActive" checked> Room is active and bookable</label>
+        <div class="tt-action-row"><button class="tt-button primary" type="submit" id="saveRoom">Save room</button><button class="tt-button" type="button" id="cancelRoomEdit" hidden>Cancel edit</button></div>
+    </form>
+</dialog>
+<dialog id="availabilityDialog" class="tt-dialog">
+    <div class="tt-dialog-header"><div><h2 id="availabilityFormTitle">Add teacher unavailability</h2><p class="tt-muted">This weekly time block is excluded from schedule generation.</p></div><button class="tt-button" type="button" data-close-dialog="availabilityDialog">Close</button></div>
+    <form id="availabilityForm">
+        <input type="hidden" id="availabilityId">
+        <label class="tt-field"><span class="tt-label">Teacher</span><select class="tt-select" id="availabilityTeacher" required><option value="">Choose a teacher</option>{% for teacher in bootstrap.teachers %}<option value="{{ teacher.id }}">{{ teacher.name }}</option>{% endfor %}</select></label>
+        <div class="tt-form-grid" style="margin-top:.7rem">
+            <label class="tt-field"><span class="tt-label">Day</span><select class="tt-select" id="availabilityDay">{% for value,label in days_of_week %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+            <label class="tt-field"><span class="tt-label">Start time</span><input class="tt-input" id="availabilityStart" type="time" required></label>
+            <label class="tt-field"><span class="tt-label">End time</span><input class="tt-input" id="availabilityEnd" type="time" required></label>
+        </div>
+        <label class="tt-field" style="margin-top:.7rem"><span class="tt-label">Reason (optional)</span><input class="tt-input" id="availabilityReason" maxlength="150" placeholder="e.g. Part-time hours"></label>
+        <div class="tt-action-row"><button class="tt-button primary" type="submit" id="saveAvailability">Save unavailable time</button></div>
+    </form>
+</dialog>
+<dialog id="targetDialog" class="tt-dialog">
+    <div class="tt-dialog-header"><div><h2>Edit weekly requirement</h2><p class="tt-muted" id="targetDialogSubject"></p></div><button class="tt-button" type="button" data-close-dialog="targetDialog">Close</button></div>
+    <form id="targetForm">
+        <input type="hidden" id="targetId">
+        <label class="tt-field"><span class="tt-label">Periods each week</span><input class="tt-input" id="targetPeriods" type="number" min="0" max="60" step="1" required></label>
+        <label class="tt-field" style="margin-top:.7rem"><span class="tt-label">Periods per lesson</span><select class="tt-select" id="targetBlock"><option value="1">Single period</option><option value="2">Double period</option><option value="3">Triple period</option><option value="4">Four-period block</option></select></label>
+        <div class="tt-action-row"><button class="tt-button primary" type="submit">Save requirement</button></div>
+    </form>
+</dialog>
 <dialog id="publishDialog" class="tt-dialog">
     <form method="dialog" id="publishForm">
         <h2>Publish timetable</h2>
@@ -334,6 +353,8 @@
         patternDelete: '{% url "api_timetable_periods_bunch_delete" schema_name=tenant.schema_name %}',
         labels: '{% url "api_timetable_labels_list" schema_name=tenant.schema_name %}',
         labelAdd: '{% url "api_timetable_labels_add" schema_name=tenant.schema_name %}',
+        labelUpdate: '{% url "api_timetable_labels_update" schema_name=tenant.schema_name %}',
+        labelDelete: '{% url "api_timetable_labels_delete" schema_name=tenant.schema_name %}',
         assign: '{% url "api_assign_timetable" schema_name=tenant.schema_name %}',
         unassign: '{% url "api_unassign_timetable" schema_name=tenant.schema_name %}',
         grid: '{% url "api_get_teacher_assignments" schema_name=tenant.schema_name class_id=0 %}'.replace('/0/', '/00000000/'),
@@ -476,10 +497,24 @@
                 0,
             ),
         }));
-        document.querySelectorAll('[data-open-panel]').forEach(button => button.addEventListener('click', () => {
-            document.querySelector(`[data-panel="${button.dataset.openPanel}"]`)?.click();
-        }));
-        document.querySelectorAll('[data-refresh-audit]').forEach(button => button.addEventListener('click', refreshAudit));
+    }
+
+    function activatePanel(name) {
+        const selectedTab = document.querySelector(`.tt-tab[data-panel="${name}"]`);
+        const selectedPanel = document.getElementById(`panel-${name}`);
+        if (!selectedTab || !selectedPanel) return;
+
+        document.querySelectorAll('.tt-tab').forEach(tab => {
+            tab.setAttribute('aria-selected', String(tab === selectedTab));
+        });
+        document.querySelectorAll('.tt-panel').forEach(panel => {
+            panel.hidden = panel !== selectedPanel;
+        });
+        if (name === 'cover') {
+            loadCover();
+            loadCoverHistory();
+        }
+        selectedPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function renderClassStatus() {
@@ -489,7 +524,7 @@
             const patterns = row.timetables || [];
             const assignment = patterns.map(pattern => escapeHtml(pattern.title)).join(', ');
             const targets = (data.targets || []).filter(target => target.class_id === row.id).length;
-            return `<tr><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.campus)}</td><td>${assignment || '<span class="tt-badge warn">Not set</span>'}</td><td>${targets}</td><td><button class="tt-button small" type="button" data-open-class="${row.id}">Build</button></td></tr>`;
+            return `<tr><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.campus)}</td><td>${assignment || '<span class="tt-badge warn">Not set</span>'}</td><td>${targets}</td><td><div class="tt-inline"><button class="tt-button small" type="button" data-open-class="${row.id}">Build</button><a class="tt-button small" href="/portal/${encodeURIComponent(schema)}/my-classes/${row.id}/">Class sheet</a></div></td></tr>`;
         }).join('') : '<tr><td colspan="5" class="tt-empty">No active classes found.</td></tr>';
         const classSelects = ['scheduleClass', 'assignClass', 'targetClass'];
         classSelects.forEach(id => fillClassSelect(document.getElementById(id)));
@@ -548,6 +583,8 @@
     function resetPatternForm() {
         document.getElementById('patternForm').reset();
         document.getElementById('patternEditId').value = '';
+        document.getElementById('patternClasses').selectedIndex = -1;
+        document.getElementById('replaceClassPatterns').checked = false;
         document.getElementById('patternFormTitle').textContent = 'Create a weekly period pattern';
         document.getElementById('savePattern').textContent = 'Save period pattern';
         document.getElementById('cancelPatternEdit').hidden = true;
@@ -557,6 +594,7 @@
     function startPatternEdit(id) {
         const pattern = (data.patterns || []).find(item => item.id === Number(id));
         if (!pattern) return;
+        resetPatternForm();
         document.getElementById('patternEditId').value = pattern.id;
         document.getElementById('patternTitle').value = pattern.title;
         document.getElementById('patternLabel').value = pattern.label;
@@ -577,7 +615,12 @@
                 row.querySelector('.day-break').value = definition.break_after || 0;
             }
         });
-        document.getElementById('panel-periods').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById('patternDialog').showModal();
+    }
+
+    function startPatternCreate() {
+        resetPatternForm();
+        document.getElementById('patternDialog').showModal();
     }
 
     async function savePattern(event) {
@@ -626,9 +669,10 @@
             renderPatternRows();
             renderClassStatus();
             resetPatternForm();
+            document.getElementById('patternDialog').close();
             showToast('Period pattern saved.');
             refreshAudit();
-            if (classIds.length || editId) window.setTimeout(() => window.location.reload(), 350);
+            if (classIds.length) window.setTimeout(() => window.location.reload(), 350);
         } catch (error) {
             showToast(error.message, true);
         }
@@ -644,6 +688,9 @@
         document.getElementById('labelList').innerHTML = labels.length
             ? labels.map(label => `<span class="tt-badge">${escapeHtml(label.name)}</span>`).join('')
             : '<span class="tt-muted">Add a group to classify pattern templates.</span>';
+        document.getElementById('labelDialogList').innerHTML = labels.length
+            ? labels.map(label => `<div class="tt-inline" style="width:100%;justify-content:space-between;padding:.35rem 0;border-bottom:1px solid var(--border)"><span class="tt-badge">${escapeHtml(label.name)}</span><span class="tt-inline"><button class="tt-button small" type="button" data-edit-label="${label.id}" data-name="${escapeHtml(label.name)}">Rename</button><button class="tt-button small danger" type="button" data-delete-label="${label.id}" data-name="${escapeHtml(label.name)}">Delete</button></span></div>`).join('')
+            : '<span class="tt-muted">No schedule groups yet.</span>';
     }
 
     async function loadLabels() {
@@ -675,6 +722,11 @@
         document.getElementById('cancelRoomEdit').hidden = true;
     }
 
+    function startRoomCreate() {
+        resetRoomForm();
+        document.getElementById('roomDialog').showModal();
+    }
+
     async function saveRoom(event) {
         event.preventDefault();
         const id = document.getElementById('roomId').value;
@@ -691,6 +743,7 @@
         try {
             await postJson(urls.rooms, payload);
             resetRoomForm();
+            document.getElementById('roomDialog').close();
             await renderRooms();
             showToast('Room saved.');
         } catch (error) {
@@ -849,7 +902,7 @@
         const classId = document.getElementById('targetClass').value;
         const tbody = document.getElementById('targetRows');
         if (!classId) {
-            tbody.innerHTML = '<tr><td colspan="4" class="tt-empty">Choose a class to edit teaching requirements.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="tt-empty">Choose a class to edit teaching requirements.</td></tr>';
             return;
         }
         try {
@@ -858,25 +911,28 @@
                 <tr data-target-id="${target.class_subject_id}">
                     <td><strong>${escapeHtml(target.subject)}</strong></td>
                     <td>${escapeHtml(target.teacher || 'No assigned teacher')}</td>
-                    <td><input class="tt-input target-periods" type="number" min="0" max="60" step="1" value="${target.weekly_periods}" aria-label="${escapeHtml(target.subject)} periods per week"></td>
-                    <td><select class="tt-select target-block" aria-label="${escapeHtml(target.subject)} periods per lesson"><option value="1" ${target.periods_per_lesson === 1 ? 'selected' : ''}>Single</option><option value="2" ${target.periods_per_lesson === 2 ? 'selected' : ''}>Double (2)</option><option value="3" ${target.periods_per_lesson === 3 ? 'selected' : ''}>Triple (3)</option><option value="4" ${target.periods_per_lesson === 4 ? 'selected' : ''}>Block (4)</option></select></td>
-                </tr>`).join('') : '<tr><td colspan="4" class="tt-empty">No active class-subject assignments. Assign subjects and teachers in Class Management first.</td></tr>';
+                    <td>${target.weekly_periods}</td>
+                    <td>${target.periods_per_lesson === 1 ? 'Single' : `${target.periods_per_lesson} consecutive periods`}</td>
+                    <td><button class="tt-button small" type="button" data-edit-target="${target.class_subject_id}" data-subject="${escapeHtml(target.subject)}" data-periods="${target.weekly_periods}" data-block="${target.periods_per_lesson}">Edit</button></td>
+                </tr>                `).join('') : '<tr><td colspan="5" class="tt-empty">No active class-subject assignments. Assign subjects and teachers in Class Management first.</td></tr>';
         } catch (error) {
-            tbody.innerHTML = `<tr><td colspan="4" class="tt-alert error">${escapeHtml(error.message)}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" class="tt-alert error">${escapeHtml(error.message)}</td></tr>`;
         }
     }
 
-    async function saveTargets() {
+    async function saveTarget(event) {
+        event.preventDefault();
         const classId = document.getElementById('targetClass').value;
         if (!classId) return showToast('Choose a class first.', true);
-        const targets = [...document.querySelectorAll('#targetRows tr[data-target-id]')].map(row => ({
-            class_subject_id: Number(row.dataset.targetId),
-            weekly_periods: Number(row.querySelector('.target-periods').value),
-            periods_per_lesson: Number(row.querySelector('.target-block').value)
-        }));
+        const targets = [{
+            class_subject_id: Number(document.getElementById('targetId').value),
+            weekly_periods: Number(document.getElementById('targetPeriods').value),
+            periods_per_lesson: Number(document.getElementById('targetBlock').value)
+        }];
         try {
             await postJson(urls.targets, { class_id: Number(classId), targets });
-            showToast('Weekly teaching requirements saved.');
+            document.getElementById('targetDialog').close();
+            showToast('Weekly teaching requirement saved.');
             await loadTargets();
             await refreshAudit();
         } catch (error) {
@@ -889,11 +945,30 @@
         try {
             const result = await request(urls.availability);
             container.innerHTML = result.availability.length ? result.availability.map(row => `
-                <tr><td>${escapeHtml(row.teacher)}</td><td>${escapeHtml(row.day_name)}</td><td>${escapeHtml(row.start)}–${escapeHtml(row.end)}</td><td>${escapeHtml(row.reason || '—')}</td><td><button class="tt-button small danger" type="button" data-delete-availability="${row.id}">Remove</button></td></tr>
+                <tr><td>${escapeHtml(row.teacher)}</td><td>${escapeHtml(row.day_name)}</td><td>${escapeHtml(row.start)}–${escapeHtml(row.end)}</td><td>${escapeHtml(row.reason || '—')}</td><td><div class="tt-inline"><button class="tt-button small" type="button" data-edit-availability="${row.id}" data-teacher="${row.teacher_id}" data-day="${row.day}" data-start="${escapeHtml(row.start)}" data-end="${escapeHtml(row.end)}" data-reason="${escapeHtml(row.reason || '')}">Edit</button><button class="tt-button small danger" type="button" data-delete-availability="${row.id}">Remove</button></div></td></tr>
             `).join('') : '<tr><td colspan="5" class="tt-empty">No recurring unavailability rules configured.</td></tr>';
         } catch (error) {
             container.innerHTML = `<tr><td colspan="5" class="tt-alert error">${escapeHtml(error.message)}</td></tr>`;
         }
+    }
+
+    function resetAvailabilityForm() {
+        document.getElementById('availabilityForm').reset();
+        document.getElementById('availabilityId').value = '';
+        document.getElementById('availabilityFormTitle').textContent = 'Add teacher unavailability';
+        document.getElementById('saveAvailability').textContent = 'Save unavailable time';
+    }
+
+    function startAvailabilityEdit(button) {
+        document.getElementById('availabilityId').value = button.dataset.editAvailability;
+        document.getElementById('availabilityTeacher').value = button.dataset.teacher;
+        document.getElementById('availabilityDay').value = button.dataset.day;
+        document.getElementById('availabilityStart').value = button.dataset.start;
+        document.getElementById('availabilityEnd').value = button.dataset.end;
+        document.getElementById('availabilityReason').value = button.dataset.reason;
+        document.getElementById('availabilityFormTitle').textContent = 'Edit teacher unavailability';
+        document.getElementById('saveAvailability').textContent = 'Save changes';
+        document.getElementById('availabilityDialog').showModal();
     }
 
     async function saveAvailability(event) {
@@ -905,11 +980,14 @@
             end: document.getElementById('availabilityEnd').value,
             reason: document.getElementById('availabilityReason').value.trim()
         };
+        const id = document.getElementById('availabilityId').value;
+        if (id) payload.id = Number(id);
         try {
             await postJson(urls.availability, payload);
-            document.getElementById('availabilityForm').reset();
+            resetAvailabilityForm();
+            document.getElementById('availabilityDialog').close();
             await loadAvailability();
-            showToast('Teacher unavailability saved.');
+            showToast(id ? 'Teacher unavailability updated.' : 'Teacher unavailability saved.');
             await refreshAudit();
         } catch (error) {
             showToast(error.message, true);
@@ -974,11 +1052,16 @@
         }
     }
 
-    document.querySelectorAll('.tt-tab').forEach(tab => tab.addEventListener('click', () => {
-        document.querySelectorAll('.tt-tab').forEach(item => item.setAttribute('aria-selected', String(item === tab)));
-        document.querySelectorAll('.tt-panel').forEach(panel => { panel.hidden = panel.id !== `panel-${tab.dataset.panel}`; });
-        if (tab.dataset.panel === 'cover') { loadCover(); loadCoverHistory(); }
-    }));
+    document.querySelectorAll('.tt-tab').forEach(tab => tab.addEventListener(
+        'click',
+        () => activatePanel(tab.dataset.panel),
+    ));
+    document.querySelectorAll('[data-open-panel]').forEach(button => {
+        button.addEventListener('click', () => activatePanel(button.dataset.openPanel));
+    });
+    document.querySelectorAll('[data-refresh-audit]').forEach(button => {
+        button.addEventListener('click', refreshAudit);
+    });
     document.getElementById('campusFilter')?.addEventListener('change', () => {
         renderClassStatus();
         renderPatternRows();
@@ -991,16 +1074,72 @@
     document.getElementById('generateSchedule').addEventListener('click', generateSchedule);
     document.getElementById('refreshAudit').addEventListener('click', refreshAudit);
     document.getElementById('patternForm').addEventListener('submit', savePattern);
-    document.getElementById('cancelPatternEdit').addEventListener('click', resetPatternForm);
+    document.getElementById('cancelPatternEdit').addEventListener('click', () => {
+        resetPatternForm();
+        document.getElementById('patternDialog').close();
+    });
+    document.getElementById('openPatternCreate').addEventListener('click', startPatternCreate);
+    document.getElementById('openScheduleGroup').addEventListener('click', () => {
+        document.getElementById('labelForm').reset();
+        document.getElementById('labelEditId').value = '';
+        document.getElementById('labelEditOldName').value = '';
+        document.getElementById('labelSaveButton').textContent = 'Add group';
+        document.getElementById('scheduleGroupDialog').showModal();
+    });
+    document.getElementById('openAssignPattern').addEventListener('click', () => document.getElementById('assignPatternDialog').showModal());
+    document.getElementById('openRoomCreate').addEventListener('click', startRoomCreate);
+    document.getElementById('openAvailabilityCreate').addEventListener('click', () => {
+        resetAvailabilityForm();
+        document.getElementById('availabilityDialog').showModal();
+    });
+    document.querySelectorAll('[data-close-dialog]').forEach(button => button.addEventListener('click', () => {
+        document.getElementById(button.dataset.closeDialog).close();
+    }));
     document.getElementById('labelForm').addEventListener('submit', async event => {
         event.preventDefault();
         const name = document.getElementById('newLabel').value.trim();
         if (!name) return;
+        const labelId = document.getElementById('labelEditId').value;
+        const oldName = document.getElementById('labelEditOldName').value;
         try {
-            await postJson(urls.labelAdd, { name });
+            await postJson(labelId ? urls.labelUpdate : urls.labelAdd, {
+                name,
+                ...(labelId ? { id: Number(labelId) } : {})
+            });
+            document.getElementById('labelForm').reset();
+            document.getElementById('labelEditId').value = '';
+            document.getElementById('labelEditOldName').value = '';
+            document.getElementById('labelSaveButton').textContent = 'Add group';
             document.getElementById('newLabel').value = '';
+            if (labelId) {
+                data.patterns.forEach(pattern => {
+                    if (pattern.label === oldName) pattern.label = name;
+                });
+                if (document.getElementById('patternLabel').value === oldName) {
+                    document.getElementById('patternLabel').value = name;
+                }
+                renderPatternRows();
+            }
             await loadLabels();
-            showToast('Schedule group added.');
+            showToast(labelId ? 'Schedule group renamed.' : 'Schedule group added.');
+        } catch (error) { showToast(error.message, true); }
+    });
+    document.getElementById('labelDialogList').addEventListener('click', async event => {
+        const edit = event.target.closest('[data-edit-label]');
+        if (edit) {
+            document.getElementById('labelEditId').value = edit.dataset.editLabel;
+            document.getElementById('labelEditOldName').value = edit.dataset.name;
+            document.getElementById('newLabel').value = edit.dataset.name;
+            document.getElementById('labelSaveButton').textContent = 'Save group';
+            document.getElementById('newLabel').focus();
+            return;
+        }
+        const remove = event.target.closest('[data-delete-label]');
+        if (!remove || !window.confirm(`Delete schedule group "${remove.dataset.name}"?`)) return;
+        try {
+            await postJson(urls.labelDelete, { id: Number(remove.dataset.deleteLabel) });
+            await loadLabels();
+            showToast('Schedule group deleted.');
         } catch (error) { showToast(error.message, true); }
     });
     document.getElementById('patternRows').addEventListener('click', async event => {
@@ -1020,7 +1159,10 @@
         }
     });
     document.getElementById('roomForm').addEventListener('submit', saveRoom);
-    document.getElementById('cancelRoomEdit').addEventListener('click', resetRoomForm);
+    document.getElementById('cancelRoomEdit').addEventListener('click', () => {
+        resetRoomForm();
+        document.getElementById('roomDialog').close();
+    });
     document.getElementById('roomRows').addEventListener('click', async event => {
         const edit = event.target.closest('[data-edit-room]');
         if (edit) {
@@ -1036,6 +1178,7 @@
             document.getElementById('roomFormTitle').textContent = 'Edit room';
             document.getElementById('saveRoom').textContent = 'Save changes';
             document.getElementById('cancelRoomEdit').hidden = false;
+            document.getElementById('roomDialog').showModal();
         }
         const archive = event.target.closest('[data-archive-room]');
         if (archive && window.confirm('Archive this room? Existing assignments will be flagged during validation.')) {
@@ -1047,11 +1190,21 @@
             } catch (error) { showToast(error.message, true); }
         }
     });
-    document.getElementById('loadTargets').addEventListener('click', loadTargets);
     document.getElementById('targetClass').addEventListener('change', loadTargets);
-    document.getElementById('saveTargets').addEventListener('click', saveTargets);
+    document.getElementById('targetForm').addEventListener('submit', saveTarget);
+    document.getElementById('targetRows').addEventListener('click', event => {
+        const button = event.target.closest('[data-edit-target]');
+        if (!button) return;
+        document.getElementById('targetId').value = button.dataset.editTarget;
+        document.getElementById('targetDialogSubject').textContent = button.dataset.subject;
+        document.getElementById('targetPeriods').value = button.dataset.periods;
+        document.getElementById('targetBlock').value = button.dataset.block;
+        document.getElementById('targetDialog').showModal();
+    });
     document.getElementById('availabilityForm').addEventListener('submit', saveAvailability);
     document.getElementById('availabilityRows').addEventListener('click', event => {
+        const edit = event.target.closest('[data-edit-availability]');
+        if (edit) return startAvailabilityEdit(edit);
         const button = event.target.closest('[data-delete-availability]');
         if (!button) return;
         postJson(urls.availabilityDelete, { id: Number(button.dataset.deleteAvailability) })
@@ -1068,6 +1221,11 @@
     });
     document.getElementById('publishForm').addEventListener('submit', event => {
         if (event.submitter?.value !== 'cancel') event.preventDefault();
+    });
+    document.querySelectorAll('#patternDialog, #roomDialog, #availabilityDialog, #targetDialog, #scheduleGroupDialog, #assignPatternDialog').forEach(dialog => {
+        dialog.addEventListener('click', event => {
+            if (event.target === dialog) dialog.close();
+        });
     });
     document.getElementById('panel-overview').addEventListener('click', event => {
         const button = event.target.closest('[data-open-class]');

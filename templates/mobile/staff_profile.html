@@ -471,4 +471,34 @@
     {% endif %}
 </div>
 
+<div class="subjects-section">
+    <div class="section-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4.5" width="18" height="16" rx="3"/>
+            <path d="M8 3v3M16 3v3M3 10h18"/>
+        </svg>
+        Weekly Teaching Timetable
+    </div>
+    {% if teacher_weekly_timetable %}
+        <div style="overflow-x:auto;">
+            <table style="width:100%; min-width:540px; border-collapse:collapse; text-align:left;">
+                <thead><tr><th>Day</th><th>Time</th><th>Class</th><th>Subject</th><th>Room</th></tr></thead>
+                <tbody>
+                    {% for entry in teacher_weekly_timetable %}
+                    <tr>
+                        <td>{{ entry.day_name }}</td>
+                        <td>{{ entry.start }}–{{ entry.end }}</td>
+                        <td>{{ entry.class_name }}</td>
+                        <td>{{ entry.subject }}</td>
+                        <td>{{ entry.room|default:"—" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="empty-msg">No scheduled lessons are assigned to this teacher yet.</p>
+    {% endif %}
+</div>
+
 {% endblock %}

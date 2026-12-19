@@ -58,6 +58,37 @@
     <div class="info-card"><div class="info-label">Notes</div><div class="info-value">{{ staff.notes|default:"—" }}</div></div>
 </div>
 
+<div class="info-card" style="margin-top:1.5rem;">
+    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
+        <div>
+            <h3 style="margin:.1rem 0;">Weekly teaching timetable</h3>
+            <p style="color:var(--muted); margin:.35rem 0 0;">Generated from this teacher's active class-subject assignments and the school's current schedule.</p>
+        </div>
+        <button type="button" class="btn-secondary" onclick="window.print()">Print</button>
+    </div>
+    {% if teacher_weekly_timetable %}
+    <div style="overflow-x:auto; margin-top:.8rem;">
+        <table class="data-table">
+            <thead><tr><th>Day</th><th>Time</th><th>Period</th><th>Class</th><th>Subject</th><th>Room</th></tr></thead>
+            <tbody>
+                {% for entry in teacher_weekly_timetable %}
+                <tr>
+                    <td>{{ entry.day_name }}</td>
+                    <td>{{ entry.start }}–{{ entry.end }}</td>
+                    <td>Period {{ entry.order }}</td>
+                    <td>{{ entry.class_name }}</td>
+                    <td>{{ entry.subject }}</td>
+                    <td>{{ entry.room|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p style="color:var(--muted); margin:.8rem 0 0;">No scheduled lessons are assigned to this teacher yet.</p>
+    {% endif %}
+</div>
+
 {% if credential %}
 
 <div class="card" style="background: var(--surface); border-radius: var(--radius); border: 1px solid var(--border); padding: 1rem; box-shadow: var(--shadow-sm); margin-top: 1.5rem;">

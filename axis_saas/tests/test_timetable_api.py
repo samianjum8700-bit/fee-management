@@ -66,6 +66,10 @@ from axis_saas.models import (
     TimetableTeacherAvailability,
 )
 from axis_saas.views.timetable_workspace import _solve_timetable_blocks
+from axis_saas.utils.timetable_display import (
+    get_class_weekly_timetable,
+    get_teacher_weekly_timetable,
+)
 
 
 class TimetableGeneratorSolverTests(SimpleTestCase):
@@ -248,6 +252,89 @@ class CentralTimetableWorkspaceTests(TimetableAPITestBase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "document.querySelectorAll('.tt-tab')")
         self.assertContains(response, "id=\"generateSchedule\"")
+        self.assertContains(response, 'data-open-panel="periods"')
+        self.assertContains(response, 'data-open-panel="resources"')
+        self.assertContains(response, 'data-open-panel="builder"')
+        self.assertContains(response, "function activatePanel(name)")
+        self.assertContains(response, "button.dataset.openPanel")
+        self.assertContains(response, 'id="patternDialog"')
+        self.assertContains(response, 'id="openPatternCreate"')
+        self.assertContains(response, 'id="roomDialog"')
+        self.assertContains(response, 'id="targetDialog"')
+
+
+class TimetableDisplayTests(TimetableAPITestBase):
+
+    def test_class_and_teacher_sheets_merge_patterns_and_use_current_subject_teacher(self):
+        with schema_context(self.tenant.schema_name):
+            school_class = SchoolClass.objects.create(name='Grade 6', section='A')
+            teacher = Staff.objects.create(
+                first_name='Amina',
+                last_name='Teacher',
+                email='amina.teacher@example.com',
+                job_title='Teacher',
+                department='teaching',
+                phone='03000000000',
+                role='teacher',
+                status='active',
+            )
+            subject = Subject.objects.create(name='Science')
+            ClassSubject.objects.create(
+                school_class=school_class,
+                subject=subject,
+                teacher=teacher,
+            )
+            label = ScheduleLabel.objects.create(name='Main')
+            monday = PeriodsTimetable.objects.create(
+                title='Monday pattern',
+                label=label,
+                days=[{
+                    'day_of_week': 0,
+                    'day_label': 'Monday',
+                    'periods': [
+                        {'order': 1, 'start': '08:00', 'end': '08:45', 'is_break': False},
+                        {'order': 2, 'start': '08:45', 'end': '09:30', 'is_break': False},
+                    ],
+                }],
+            )
+            tuesday = PeriodsTimetable.objects.create(
+                title='Tuesday pattern',
+                label=label,
+                days=[{
+                    'day_of_week': 1,
+                    'day_label': 'Tuesday',
+                    'periods': [
+                        {'order': 1, 'start': '08:00', 'end': '08:45', 'is_break': False},
+                    ],
+                }],
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=school_class, timetable=monday,
+            )
+            ClassTimetableAssignment.objects.create(
+                school_class=school_class, timetable=tuesday,
+            )
+            PeriodTeacherAssignment.objects.create(
+                school_class=school_class,
+                day_of_week=0,
+                period_order=1,
+                subject=subject,
+            )
+            PeriodTeacherAssignment.objects.create(
+                school_class=school_class,
+                day_of_week=1,
+                period_order=1,
+                subject=subject,
+            )
+
+            class_days = get_class_weekly_timetable(school_class)
+            teacher_entries = get_teacher_weekly_timetable(teacher, 'school')
+
+        self.assertEqual([day['name'] for day in class_days], ['Monday', 'Tuesday'])
+        self.assertEqual(class_days[0]['periods'][0]['teacher'], teacher.full_name)
+        self.assertEqual(len(teacher_entries), 2)
+        self.assertEqual([entry['day_name'] for entry in teacher_entries], ['Monday', 'Tuesday'])
+        self.assertTrue(all('Grade 6' in entry['class_name'] for entry in teacher_entries))
 
 
 class TimetableWorkspaceBackendTests(TimetableAPITestBase):
@@ -391,6 +478,63 @@ class TimetableWorkspaceBackendTests(TimetableAPITestBase):
         self.assertEqual(overlapping.status_code, 409)
         with schema_context(self.tenant.schema_name):
             self.assertEqual(TimetableTeacherAvailability.objects.count(), 1)
+
+    def test_teacher_availability_rule_can_be_edited_without_self_overlap(self):
+        teacher = self._make_teacher('Sana', 'Teacher')
+        created = self._post_json(
+            'api/timetable/teacher-availability/',
+            {
+                'teacher_id': teacher.id,
+                'day': 0,
+                'start': '08:00',
+                'end': '09:00',
+                'reason': 'Part time',
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        neighboring = self._post_json(
+            'api/timetable/teacher-availability/',
+            {
+                'teacher_id': teacher.id,
+                'day': 0,
+                'start': '10:00',
+                'end': '11:00',
+            },
+        )
+        self.assertEqual(neighboring.status_code, 201)
+
+        overlapping_update = self._post_json(
+            'api/timetable/teacher-availability/',
+            {
+                'id': created.json()['availability']['id'],
+                'teacher_id': teacher.id,
+                'day': 0,
+                'start': '10:30',
+                'end': '11:30',
+            },
+        )
+        self.assertEqual(overlapping_update.status_code, 409)
+
+        updated = self._post_json(
+            'api/timetable/teacher-availability/',
+            {
+                'id': created.json()['availability']['id'],
+                'teacher_id': teacher.id,
+                'day': 0,
+                'start': '09:00',
+                'end': '10:00',
+                'reason': 'Updated hours',
+            },
+        )
+
+        self.assertEqual(updated.status_code, 200, updated.content)
+        with schema_context(self.tenant.schema_name):
+            row = TimetableTeacherAvailability.objects.get(
+                pk=created.json()['availability']['id'],
+            )
+            self.assertEqual(TimetableTeacherAvailability.objects.count(), 2)
+        self.assertEqual(row.start_time.strftime('%H:%M'), '09:00')
+        self.assertEqual(row.reason, 'Updated hours')
 
     def test_room_overlap_is_reported_and_prevents_publication(self):
         with schema_context(self.tenant.schema_name):

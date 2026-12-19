@@ -292,6 +292,13 @@ def api_timetable_teacher_availability(request, schema_name):
                 'success': False,
                 'error': 'Reason must be at most 150 characters.',
             }, status=400)
+        try:
+            availability_id = int(data['id']) if data.get('id') not in (None, '') else None
+        except (TypeError, ValueError):
+            return JsonResponse({
+                'success': False,
+                'error': 'A valid availability ID is required.',
+            }, status=400)
 
         with transaction.atomic():
             teacher = Staff.objects.select_for_update().filter(
@@ -308,6 +315,8 @@ def api_timetable_teacher_availability(request, schema_name):
                 day_of_week=day,
                 is_active=True,
             )
+            if availability_id is not None:
+                existing = existing.exclude(pk=availability_id)
             if any(
                 new_interval[0] < _clock_minutes(row.end_time)
                 and _clock_minutes(row.start_time) < new_interval[1]
@@ -317,13 +326,35 @@ def api_timetable_teacher_availability(request, schema_name):
                     'success': False,
                     'error': 'This unavailable time overlaps an existing rule for the teacher.',
                 }, status=409)
-            row = TimetableTeacherAvailability.objects.create(
-                teacher=teacher,
-                day_of_week=day,
-                start_time=start,
-                end_time=end,
-                reason=reason,
-            )
+            if availability_id is None:
+                row = TimetableTeacherAvailability.objects.create(
+                    teacher=teacher,
+                    day_of_week=day,
+                    start_time=start,
+                    end_time=end,
+                    reason=reason,
+                )
+                status_code = 201
+            else:
+                row = TimetableTeacherAvailability.objects.select_for_update().filter(
+                    pk=availability_id,
+                    is_active=True,
+                ).first()
+                if row is None:
+                    return JsonResponse({
+                        'success': False,
+                        'error': 'Availability rule not found.',
+                    }, status=404)
+                row.teacher = teacher
+                row.day_of_week = day
+                row.start_time = start
+                row.end_time = end
+                row.reason = reason
+                row.save(update_fields=[
+                    'teacher', 'day_of_week', 'start_time', 'end_time',
+                    'reason', 'updated_at',
+                ])
+                status_code = 200
         return JsonResponse({
             'success': True,
             'availability': {
@@ -334,7 +365,7 @@ def api_timetable_teacher_availability(request, schema_name):
                 'end': end.strftime('%H:%M'),
                 'reason': row.reason,
             },
-        }, status=201)
+        }, status=status_code)
 
 
 @require_http_methods(['POST'])
@@ -998,7 +1029,7 @@ def api_timetable_generate(request, schema_name):
     tenant_type = tenant.tenant_type
     with transaction.atomic(), schema_context(schema_name):
         classes = list(
-            SchoolClass.objects.select_for_update()
+            SchoolClass.objects.select_for_update(of=('self',))
             .filter(is_active=True)
             .select_related('wing_category')
             .order_by('id')
@@ -1011,7 +1042,7 @@ def api_timetable_generate(request, schema_name):
 
         class_ids = {row.id for row in classes}
         class_subjects = list(
-            ClassSubject.objects.select_for_update()
+            ClassSubject.objects.select_for_update(of=('self',))
             .filter(school_class_id__in=class_ids, is_active=True)
             .select_related('school_class', 'subject', 'teacher')
             .order_by('school_class_id', 'subject__name')

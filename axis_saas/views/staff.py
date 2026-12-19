@@ -33,6 +33,7 @@ from .helpers import (
     MOBILE_AGENT_RE
 )
 from axis_saas.utils.class_display import get_class_display_name
+from axis_saas.utils.timetable_display import get_teacher_weekly_timetable
 
 # ========== STAFF LIST ==========
 
@@ -283,19 +284,23 @@ def get_staff_profile_context(request, schema_name, staff_id):
             credential.raw_password = None
 
     # ---- Compute assigned classes and class-teacher classes ----
-    assigned_classes = ClassSubject.objects.filter(
-        teacher=staff, is_active=True
-    ).select_related('school_class__wing_category').order_by('school_class__name', 'school_class__section')
-    class_teacher_classes = SchoolClass.objects.filter(
-        class_teacher=staff, is_active=True
-    ).select_related('wing_category').order_by('name', 'section')
+    with schema_context(schema_name):
+        assigned_classes = list(ClassSubject.objects.filter(
+            teacher=staff, is_active=True
+        ).select_related(
+            'school_class__wing_category', 'subject',
+        ).order_by('school_class__name', 'school_class__section'))
+        class_teacher_classes = list(SchoolClass.objects.filter(
+            class_teacher=staff, is_active=True
+        ).select_related('wing_category').order_by('name', 'section'))
 
-    # Add formatted display names based on tenant type
-    for cls in assigned_classes:
-        cls.display_name = get_class_display_name(cls.school_class, tenant.tenant_type)
+        for cls in assigned_classes:
+            cls.display_name = get_class_display_name(cls.school_class, tenant.tenant_type)
 
-    for cls in class_teacher_classes:
-        cls.display_name = get_class_display_name(cls, tenant.tenant_type)
+        for cls in class_teacher_classes:
+            cls.display_name = get_class_display_name(cls, tenant.tenant_type)
+
+        teacher_weekly_timetable = get_teacher_weekly_timetable(staff, tenant.tenant_type)
 
     return {
         'tenant': tenant,
@@ -308,6 +313,7 @@ def get_staff_profile_context(request, schema_name, staff_id):
         'logo_url': tenant.school_logo.url if tenant.school_logo else None,
         'assigned_classes': assigned_classes,
         'class_teacher_classes': class_teacher_classes,
+        'teacher_weekly_timetable': teacher_weekly_timetable,
         # STAFF_BIOMETRIC_ADMIN_CONTROL_V1
         'biometric_login_enabled': getattr(staff, 'biometric_login_enabled', True),
         'biometric_device_count': biometric_device_count,

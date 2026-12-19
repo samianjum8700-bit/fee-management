@@ -15,6 +15,7 @@ from axis_saas.views.staff_portal import (
     staff_notifications,
     staff_profile,
     staff_student_profile,
+    staff_timetable,
 )
 # LEAVE_MANAGEMENT_HARDENING_V3: import from the correctly-named
 # module (typo in the old filename fixed; shim kept for compatibility).
@@ -62,6 +63,7 @@ urlpatterns = [
     path('biometric/setup/', staff_biometric_setup, name='staff_biometric_setup'),
     path('dashboard/', staff_dashboard, name='staff_dashboard'),
     path('classes/', staff_classes, name='staff_classes'),
+    path('timetable/', staff_timetable, name='staff_timetable'),
     path('classes/<int:class_id>/students/', staff_class_students, name='staff_class_students'),
     path('students/<int:student_id>/', staff_student_profile, name='staff_student_profile'),
     path('profile/', staff_profile, name='staff_profile_page'),

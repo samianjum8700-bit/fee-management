@@ -19,6 +19,7 @@ from django.views.decorators.http import require_http_methods
 from django_tenants.utils import schema_context
 
 from axis_saas.models import Notification, SchoolClient, SchoolClass, Staff, StaffBiometricCredential, StaffCredential, Student, StudentAttendance
+from axis_saas.utils.timetable_display import get_teacher_weekly_timetable
 
 logger = logging.getLogger(__name__)
 
@@ -302,6 +303,23 @@ def staff_classes(request):
         for school_class in classes:
             school_class.student_count = Student.objects.filter(school_class=school_class).count()
     return render(request, 'mobile/staff/classes.html', {'staff': staff, 'classes': classes})
+
+
+@require_staff_login
+@require_staff_feature('staff_classes')
+def staff_timetable(request):
+    schema_name = request.session['staff_schema_name']
+    from django_tenants.utils import schema_context
+    with schema_context('public'):
+        tenant = get_object_or_404(SchoolClient, schema_name=schema_name)
+    with schema_context(schema_name):
+        staff = get_object_or_404(Staff, pk=request.session['staff_id'])
+        timetable_entries = get_teacher_weekly_timetable(staff, tenant.tenant_type)
+    return render(
+        request,
+        'mobile/staff/timetable.html',
+        {'staff': staff, 'timetable_entries': timetable_entries},
+    )
 
 
 @require_staff_login

@@ -16,6 +16,7 @@ from .helpers import (
     get_tenant, require_tenant_type, require_school_feature, is_mobile_user_agent,
 )
 from axis_saas.utils.class_display import get_class_display_name
+from axis_saas.utils.timetable_display import get_class_weekly_timetable
 
 
 logger = logging.getLogger(__name__)
@@ -79,13 +80,20 @@ def _build_context(schema_name, tenant, class_id):
         except Exception:
             _pta_qs = []
         _period_teacher_map = {}
+        _teacher_by_subject = {
+            assignment.subject_id: (
+                assignment.teacher.full_name if assignment.teacher else ''
+            )
+            for assignment in subject_assignments
+        }
         for _pta in _pta_qs:
             _k = f"{_pta.day_of_week}|{_pta.period_order}"
             _period_teacher_map[_k] = {
                 'subject': _pta.subject.name if _pta.subject else '',
-                'teacher': _pta.teacher.full_name if _pta.teacher else '',
+                'teacher': _teacher_by_subject.get(_pta.subject_id, ''),
             }
         period_teacher_map_json = json.dumps(_period_teacher_map)
+        class_weekly_days = get_class_weekly_timetable(school_class)
         # ===== END ASSIGN_TEACHERS_v1 =====
 
         # ===== CLASS_STAFF_MANAGEMENT_v1 =====
@@ -221,6 +229,7 @@ def _build_context(schema_name, tenant, class_id):
         'class_obj': school_class,
         'class_display_name': display_name,
         'assigned_timetable': assigned_timetable,
+        'class_weekly_days': class_weekly_days,
         'assigned_timetable_json': json.dumps(assigned_timetable or {}),
         'period_teacher_map_json': period_teacher_map_json,
         'class_teacher_info_json': class_teacher_info_json,
