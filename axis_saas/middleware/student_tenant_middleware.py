@@ -49,7 +49,7 @@ class StudentTenantMiddleware:
             return redirect('student_login')
         with schema_context('public'):
             public_tenant = SchoolClient.objects.filter(schema_name=schema_name).first()
-        if public_tenant is None or not public_tenant.is_channel_enabled('student_portal'):
+        if public_tenant is None or not public_tenant.is_student_portal_enabled():
             request.session.flush()
             return redirect('student_login')
         connection.set_tenant(tenant)

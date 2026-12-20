@@ -16,6 +16,7 @@
     <h1>Student Portal</h1>
     <p>Sign in with the username and password provided by your school.</p>
     {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    <div id="studentBiometricError" class="alert" style="display:none" role="alert"></div>
     <form id="studentLoginForm" method="post">
       {% csrf_token %}
       <div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" required></div>

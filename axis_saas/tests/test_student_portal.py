@@ -17,7 +17,11 @@ class StudentPortalTests(TestCase):
             name='Student Portal Test School',
             admin_username='admin',
             admin_password='Admin@123',
-            enabled_features={'student_portal': ['student_dashboard', 'student_profile']},
+            enabled_features={
+                'desktop': ['students'],
+                'mobile': ['students'],
+                'staff_portal': [],
+            },
         )
         with schema_context(self.tenant.schema_name):
             school_class = SchoolClass.objects.create(name='Grade 5', section='A')
@@ -48,6 +52,7 @@ class StudentPortalTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.session.get('student_id'), self.student.id)
         self.assertEqual(self.client.session.get('student_schema_name'), self.tenant.schema_name)
+        self.assertContains(response, 'Ayesha Khan')
 
     def test_biometric_blocks_password_login_until_verified(self):
         credential = StudentCredential.objects.get(
@@ -71,6 +76,22 @@ class StudentPortalTests(TestCase):
     def test_biometric_status_endpoint_requires_student_session(self):
         response = self.client.get('/portal/student/biometric/status/')
         self.assertEqual(response.status_code, 401)
+
+    def test_existing_students_feature_enables_student_portal_and_biometric_prepare(self):
+        credential = StudentCredential.objects.get(
+            student_id=self.student.id,
+            schema_name=self.tenant.schema_name,
+        )
+        response = self.client.post(
+            '/portal/student/biometric/prepare-login/',
+            data='{"username": "%s", "password": "%s"}' % (
+                credential.username,
+                credential.visible_password,
+            ),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['biometric_enabled'])
 
     def test_student_profile_contains_admin_username_password_and_biometric_controls(self):
         session = self.client.session

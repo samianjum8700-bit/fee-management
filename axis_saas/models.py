@@ -129,6 +129,19 @@ class SchoolClient(TenantMixin):
             return False
         return bool(self.enabled_features.get(channel))
 
+    def is_student_portal_enabled(self):
+        """Honor explicit student portal settings and legacy student access."""
+        if isinstance(self.enabled_features, list):
+            return bool(self.enabled_features)
+        if not isinstance(self.enabled_features, dict):
+            return False
+        if 'student_portal' in self.enabled_features:
+            return bool(self.enabled_features['student_portal'])
+        return (
+            self.is_feature_enabled('students', 'desktop')
+            or self.is_feature_enabled('students', 'mobile')
+        )
+
     
 class SchoolDomain(DomainMixin):
     pass

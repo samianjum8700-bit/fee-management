@@ -34,7 +34,7 @@ def require_student_login(view_func):
             return redirect('student_login')
         with schema_context('public'):
             tenant = SchoolClient.objects.filter(schema_name=schema_name).first()
-        if tenant is None or not tenant.is_channel_enabled('student_portal'):
+        if tenant is None or not tenant.is_student_portal_enabled():
             request.session.flush()
             request.session['student_portal_error'] = 'The student portal is suspended. Please contact school administration.'
             return redirect('student_login')
@@ -54,15 +54,23 @@ def require_student_feature(feature_key):
             schema_name = request.session.get('student_schema_name')
             with schema_context('public'):
                 tenant = SchoolClient.objects.filter(schema_name=schema_name).first()
-            if tenant is None or not tenant.is_channel_enabled('student_portal'):
+            if tenant is None or not tenant.is_student_portal_enabled():
                 request.session.flush()
                 return redirect('student_login')
-            if (
-                not isinstance(tenant.enabled_features, list)
-                and not tenant.is_feature_enabled(feature_key, 'student_portal')
-            ):
-                from django.http import Http404
-                raise Http404('This student portal feature is not enabled for this tenant.')
+            if not isinstance(tenant.enabled_features, list):
+                if (
+                    isinstance(tenant.enabled_features, dict)
+                    and 'student_portal' in tenant.enabled_features
+                ):
+                    feature_enabled = tenant.is_feature_enabled(feature_key, 'student_portal')
+                else:
+                    feature_enabled = (
+                        tenant.is_feature_enabled('students', 'desktop')
+                        or tenant.is_feature_enabled('students', 'mobile')
+                    )
+                if not feature_enabled:
+                    from django.http import Http404
+                    raise Http404('This student portal feature is not enabled for this tenant.')
             return view_func(request, *args, **kwargs)
         return wrapped
     return decorator
@@ -99,7 +107,7 @@ def student_login(request):
                     schema_name=credential.schema_name,
                     enabled=True,
                 ).exists()
-            if tenant is None or not tenant.is_channel_enabled('student_portal'):
+            if tenant is None or not tenant.is_student_portal_enabled():
                 return render(request, 'mobile/student/login.html', {'error': 'The student portal is suspended.', 'biometric_available': False})
             if biometric_enabled and getattr(student, 'biometric_login_enabled', True):
                 return render(request, 'mobile/student/login.html', {

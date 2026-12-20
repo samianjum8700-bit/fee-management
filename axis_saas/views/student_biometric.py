@@ -171,7 +171,7 @@ def student_biometric_prepare_login(request):
         return JsonResponse({'ok': False, 'error': 'Invalid username or password.'}, status=401)
     with schema_context('public'):
         tenant = SchoolClient.objects.filter(schema_name=credential.schema_name).first()
-    if tenant is None or not tenant.is_channel_enabled('student_portal'):
+    if tenant is None or not tenant.is_student_portal_enabled():
         return JsonResponse({'error': 'Invalid username or password.'}, status=401)
     with schema_context(credential.schema_name):
         student = Student.objects.filter(pk=credential.student_id).first()
@@ -218,7 +218,7 @@ def student_biometric_complete_login(request):
         return JsonResponse({'ok': False, 'error': 'Invalid payload.'}, status=400)
     with schema_context('public'):
         tenant = SchoolClient.objects.filter(schema_name=pending.get('schema_name')).first()
-    if tenant is None or not tenant.is_channel_enabled('student_portal'):
+    if tenant is None or not tenant.is_student_portal_enabled():
         request.session.pop('student_pending_biometric_login', None)
         return JsonResponse({'ok': False, 'error': 'Invalid username or password.'}, status=401)
     with schema_context('public'):

@@ -42,11 +42,17 @@ document.addEventListener('DOMContentLoaded', function () {
       if (!username || !password) return;
       event.preventDefault();
       try {
-        const prepared = await jsonFetch('/portal/student/biometric/prepare-login/', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
-          body: JSON.stringify({username, password}),
-        });
+        let prepared;
+        try {
+          prepared = await jsonFetch('/portal/student/biometric/prepare-login/', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+            body: JSON.stringify({username, password}),
+          });
+        } catch (error) {
+          loginForm.submit();
+          return;
+        }
         if (!prepared.biometric_enabled) {
           loginForm.submit();
           return;
