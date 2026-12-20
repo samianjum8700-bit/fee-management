@@ -19,7 +19,6 @@ from collections import defaultdict
 import json
 import re
 from functools import wraps
-from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from ..models import SchoolClient, Student, FeeStructure, FeeRecord, PaymentTransaction, SchoolFeeSettings, Product, ProductCategory, SaleItem
@@ -35,6 +34,17 @@ from axis_saas.utils.display_grade import get_student_display_grade
 
 def get_display_class(student, tenant):
     return get_class_display_for_student(student, tenant)
+
+
+def _feature_access_denied(request, tenant, feature_keys):
+    channel = 'mobile' if is_mobile_user_agent(request) else 'desktop'
+    if any(tenant.is_feature_enabled(key, channel) for key in feature_keys):
+        return None
+    return JsonResponse(
+        {'error': 'This school feature is not enabled for this tenant.'},
+        status=404,
+    )
+
 
 @require_tenant_type(['school'])
 @require_school_feature('fee_collection')
@@ -214,7 +224,6 @@ def fee_collection(request, schema_name, student_id=None, force_mobile=False):
         template_name = 'mobile/fee_collection.html' if mobile_mode else 'tenant/fee_collection.html'
         return render(request, template_name, context)
 
-@csrf_exempt
 @require_http_methods(['GET'])
 def debug_payments_api(request):
     if not request.session.get('school_admin_authenticated'):
@@ -226,6 +235,9 @@ def debug_payments_api(request):
         tenant = SchoolClient.objects.get(schema_name=schema_name)
     except SchoolClient.DoesNotExist:
         return JsonResponse({'error': 'Tenant not found'}, status=404)
+    denied = _feature_access_denied(request, tenant, ('fee_collection',))
+    if denied:
+        return denied
     with schema_context(schema_name):
         payments = PaymentTransaction.objects.all().order_by('-payment_date')[:10]
         data = [{'id': p.id, 'receipt_number': p.receipt_number, 'student_id': p.student_id, 'amount': float(p.amount), 'date': p.payment_date.strftime('%Y-%m-%d')} for p in payments]
@@ -241,39 +253,73 @@ def family_payment(request, schema_name):
                 amount = form.cleaned_data['amount'] or None
                 mode = form.cleaned_data['payment_mode']
                 remarks = form.cleaned_data['remarks']
-                students = Student.objects.filter(father_cnic=cnic, status='active')
-                if not students.exists():
-                    messages.error(request, 'No student found with this CNIC.')
-                    return redirect('family_payment', schema_name=schema_name)
-                total_pending = 0
-                all_pending_records = []
-                for s in students:
-                    records = s.fee_records.filter(status__in=['pending', 'partial', 'overdue']).order_by('due_date')
-                    total_pending += sum((r.remaining_total for r in records))
-                    all_pending_records.extend(records)
-                if amount is None:
-                    amount = total_pending
-                if amount > total_pending:
-                    messages.error(request, f'Amount exceeds total pending ({total_pending})')
-                    return redirect('family_payment', schema_name=schema_name)
-                remaining = amount
-                paid_records = []
-                for record in all_pending_records:
-                    if remaining <= 0:
-                        break
-                    due = record.remaining_total
-                    if remaining >= due:
-                        record.paid_amount = record.total_amount
-                        remaining -= due
-                    else:
-                        record.paid_amount += remaining
-                        remaining = 0
-                    record.save()
-                    paid_records.append(record)
-                for student in students:
-                    student_paid = [r for r in paid_records if r.student == student]
-                    if student_paid:
-                        payment = PaymentTransaction.objects.create(student=student, amount=sum((r.paid_amount for r in student_paid)), payment_mode=mode, payment_type='full' if remaining == 0 else 'partial', remarks=remarks, created_by=request.session.get('school_admin_username', 'admin'))
+                with transaction.atomic():
+                    students = list(Student.objects.filter(father_cnic=cnic, status='active'))
+                    if not students:
+                        messages.error(request, 'No student found with this CNIC.')
+                        return redirect('family_payment', schema_name=schema_name)
+
+                    records_by_student = {}
+                    all_pending_records = []
+                    total_pending = Decimal('0.00')
+                    for student in students:
+                        records = list(
+                            FeeRecord.objects.select_for_update()
+                            .filter(
+                                student=student,
+                                status__in=['pending', 'partial', 'overdue'],
+                            )
+                            .order_by('due_date')
+                        )
+                        records_by_student[student.pk] = records
+                        all_pending_records.extend(records)
+                        total_pending += sum(
+                            (record.remaining_total for record in records),
+                            Decimal('0.00'),
+                        )
+
+                    if amount is None:
+                        amount = total_pending
+                    if amount > total_pending:
+                        messages.error(request, f'Amount exceeds total pending ({total_pending})')
+                        return redirect('family_payment', schema_name=schema_name)
+
+                    remaining = amount
+                    paid_records_by_student = defaultdict(list)
+                    applied_by_student = defaultdict(lambda: Decimal('0.00'))
+                    for record in all_pending_records:
+                        if remaining <= 0:
+                            break
+                        due = record.remaining_total
+                        if due <= 0:
+                            continue
+                        applied = min(remaining, due)
+                        record.paid_amount += applied
+                        record.save()
+                        remaining -= applied
+                        paid_records_by_student[record.student_id].append(record)
+                        applied_by_student[record.student_id] += applied
+
+                    for student in students:
+                        student_paid = paid_records_by_student[student.pk]
+                        if not student_paid:
+                            continue
+                        payment_type = (
+                            'full'
+                            if all(
+                                record.remaining_total <= 0
+                                for record in records_by_student[student.pk]
+                            )
+                            else 'partial'
+                        )
+                        payment = PaymentTransaction.objects.create(
+                            student=student,
+                            amount=applied_by_student[student.pk],
+                            payment_mode=mode,
+                            payment_type=payment_type,
+                            remarks=remarks,
+                            created_by=request.session.get('school_admin_username', 'admin'),
+                        )
                         payment.fee_records.set(student_paid)
                 messages.success(request, f'Family payment of ₹{amount} processed for CNIC {cnic}')
                 return redirect('reports', schema_name=schema_name)
@@ -282,7 +328,6 @@ def family_payment(request, schema_name):
     context = {'tenant': tenant, 'form': form, 'logo_url': tenant.school_logo.url if tenant.school_logo else None}
     return render(request, 'tenant/family_payment.html', context)
 
-@csrf_exempt
 @require_http_methods(['GET'])
 def fee_status_api(request):
     if not request.session.get('school_admin_authenticated'):
@@ -294,6 +339,9 @@ def fee_status_api(request):
         tenant = SchoolClient.objects.get(schema_name=schema_name)
     except SchoolClient.DoesNotExist:
         return JsonResponse({'error': 'Tenant not found'}, status=404)
+    denied = _feature_access_denied(request, tenant, ('fee_settings',))
+    if denied:
+        return denied
     with schema_context(schema_name):
         settings, _ = SchoolFeeSettings.objects.get_or_create(pk=1)
         last_record = FeeRecord.objects.order_by('-year', '-month').first()
@@ -309,7 +357,6 @@ def fee_status_api(request):
             next_date = date(next_year, next_month, min(gen_day, monthrange(next_year, next_month)[1]))
         return JsonResponse({'last_generation': last_gen, 'next_generation': next_date.strftime('%Y-%m-%d'), 'status': 'success'})
 
-@csrf_exempt
 @require_http_methods(['POST'])
 def manual_generate_api(request):
     """Generate fee records for all active students with extra charges."""
@@ -322,6 +369,13 @@ def manual_generate_api(request):
         tenant = SchoolClient.objects.get(schema_name=schema_name)
     except SchoolClient.DoesNotExist:
         return JsonResponse({'error': 'Tenant not found'}, status=404)
+    denied = _feature_access_denied(
+        request,
+        tenant,
+        ('fee_collection', 'fee_settings'),
+    )
+    if denied:
+        return denied
     with schema_context(schema_name):
         settings, _ = SchoolFeeSettings.objects.get_or_create(pk=1)
         today = timezone.localdate()
@@ -377,6 +431,7 @@ def manual_generate_api(request):
             message += f' Skipped {skipped_no_fee} students because no fee structure defined for their grade.'
         return JsonResponse({'message': message, 'created': created, 'skipped_existing': skipped_existing, 'skipped_no_fee': skipped_no_fee})
 
+@require_http_methods(['POST'])
 def manual_generate_single_api(request):
     if not request.session.get('school_admin_authenticated'):
         return JsonResponse({'error': 'Unauthorized'}, status=401)
@@ -393,6 +448,13 @@ def manual_generate_single_api(request):
         tenant = SchoolClient.objects.get(schema_name=schema_name)
     except SchoolClient.DoesNotExist:
         return JsonResponse({'error': 'Tenant not found'}, status=404)
+    denied = _feature_access_denied(
+        request,
+        tenant,
+        ('fee_collection', 'fee_settings'),
+    )
+    if denied:
+        return denied
     with schema_context(schema_name):
         try:
             student = Student.objects.get(id=student_id)

@@ -23,7 +23,7 @@ RUN mkdir -p /data/staticfiles /data/media
 ENV DATABASE_URL=postgresql://dummy:dummy@localhost:5432/dummy
 
 # Collect static files (shared schema)
-RUN python manage.py collectstatic --noinput
+RUN SECRET_KEY=build-only-not-for-runtime ALLOWED_HOSTS=localhost python manage.py collectstatic --noinput
 
 # Copy entrypoint script
 COPY start.sh /start.sh

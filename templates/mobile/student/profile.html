@@ -1,0 +1,13 @@
+{% extends 'mobile/student/base.html' %}
+{% block title %}Student Profile{% endblock %}
+{% block body %}
+<div class="card">
+  <h1 style="margin-top:0">{{ student.name }}</h1>
+  <p><strong>Roll number:</strong> {{ student.roll_number }}</p>
+  <p><strong>Class:</strong> {{ student.grade }}{% if student.section %}-{{ student.section }}{% endif %}</p>
+  <p><strong>Father name:</strong> {{ student.father_name }}</p>
+  <p><strong>Parent mobile:</strong> {{ student.parent_mobile }}</p>
+  <p><strong>Username:</strong> {{ credential.username|default:"Not provisioned" }}</p>
+  <p><strong>Biometric:</strong> {{ biometric_enabled|yesno:"Enabled,Disabled" }}</p>
+</div>
+{% endblock %}

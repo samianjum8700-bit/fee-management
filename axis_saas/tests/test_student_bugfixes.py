@@ -122,6 +122,49 @@ class FeeRecordsApiTests(StudentBugfixBase):
         self.assertEqual(row["amount"], 2000.0)
 
 
+class FamilyPaymentTests(StudentBugfixBase):
+
+    def test_receipt_records_only_the_amount_collected_in_this_payment(self):
+        student = self._mk_student()
+        with schema_context(self.schema):
+            fee_record = FeeRecord.objects.create(
+                student=student,
+                month=9,
+                year=2026,
+                amount=Decimal("1000.00"),
+                paid_amount=Decimal("500.00"),
+                due_date=date(2026, 9, 15),
+                status="partial",
+            )
+            previous_payment = PaymentTransaction.objects.create(
+                student=student,
+                amount=Decimal("500.00"),
+                payment_mode="cash",
+                payment_type="partial",
+                created_by="admin",
+            )
+            previous_payment.fee_records.set([fee_record])
+
+        response = self.client.post(
+            self.url("fee/family-payment/"),
+            {
+                "father_cnic": "35202-1234567-8",
+                "amount": "200.00",
+                "payment_mode": "cash",
+                "remarks": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        with schema_context(self.schema):
+            fee_record.refresh_from_db()
+            latest_payment = PaymentTransaction.objects.latest("id")
+
+        self.assertEqual(fee_record.paid_amount, Decimal("700.00"))
+        self.assertEqual(latest_payment.amount, Decimal("200.00"))
+        self.assertEqual(latest_payment.payment_type, "partial")
+
+
 # ---- BUG 2 -----------------------------------------------------------
 
 class PaymentsApiTests(StudentBugfixBase):

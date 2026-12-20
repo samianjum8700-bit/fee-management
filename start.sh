@@ -17,21 +17,30 @@ echo "Running migrations..."
 python manage.py migrate
 python manage.py migrate_schemas --shared
 
-# Ensure default tenant 'sh' exists
-echo "Creating default tenant (if missing)..."
-python manage.py shell -c "
+# Bootstrap a tenant only when explicitly enabled with deployment secrets.
+if [ "${BOOTSTRAP_DEFAULT_TENANT:-false}" = "true" ]; then
+    : "${DEFAULT_TENANT_SCHEMA:?Set DEFAULT_TENANT_SCHEMA to bootstrap a tenant}"
+    : "${DEFAULT_TENANT_ADMIN_USERNAME:?Set DEFAULT_TENANT_ADMIN_USERNAME to bootstrap a tenant}"
+    : "${DEFAULT_TENANT_ADMIN_PASSWORD:?Set DEFAULT_TENANT_ADMIN_PASSWORD to bootstrap a tenant}"
+
+    echo "Bootstrapping the configured tenant if missing..."
+    python manage.py shell -c '
+import os
 from axis_saas.models import SchoolClient
+
 SchoolClient.objects.get_or_create(
-    schema_name='sh',
+    schema_name=os.environ["DEFAULT_TENANT_SCHEMA"],
     defaults={
-        'name': 'School',
-        'admin_username': 'admin',
-        'admin_password': 'admin123',
-        'is_active': True
-    }
+        "name": os.environ.get("DEFAULT_TENANT_NAME", "School"),
+        "admin_username": os.environ["DEFAULT_TENANT_ADMIN_USERNAME"],
+        "admin_password": os.environ["DEFAULT_TENANT_ADMIN_PASSWORD"],
+        "is_active": True,
+    },
 )
-print('Tenant check complete.')
-"
+'
+else
+    echo "Skipping tenant bootstrap; no default credentials are created."
+fi
 
 # Start Gunicorn
 echo "Starting Gunicorn..."

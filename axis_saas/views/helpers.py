@@ -969,6 +969,29 @@ def get_student_profile_context(request, schema_name, student_id):
             .filter(is_active=True)
             .order_by('name', 'section')
         )
+        with schema_context('public'):
+            from ..models import StudentCredential, StudentBiometricCredential
+            credential = StudentCredential.objects.filter(
+                student_id=student.id,
+                schema_name=schema_name,
+            ).first()
+            biometric_device_count = StudentBiometricCredential.objects.filter(
+                student_id=student.id,
+                schema_name=schema_name,
+                enabled=True,
+            ).count()
+        if credential is not None:
+            is_admin = (
+                request is not None
+                and request.session.get('school_admin_authenticated')
+                and request.session.get('school_admin_schema') == schema_name
+            )
+            if is_admin:
+                credential.visible_password = credential.visible_password or getattr(credential, 'raw_password', None)
+                credential.raw_password = credential.visible_password
+            else:
+                credential.visible_password = None
+                credential.raw_password = None
         return {
             'tenant': tenant,
             'student': student,
@@ -985,4 +1008,7 @@ def get_student_profile_context(request, schema_name, student_id):
             'search_date': search_date,
             'class_teacher': class_teacher,
             'subject_teachers': subject_teachers,
+            'credential': credential,
+            'biometric_login_enabled': getattr(student, 'biometric_login_enabled', True),
+            'biometric_device_count': biometric_device_count,
         }

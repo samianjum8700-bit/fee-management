@@ -4,6 +4,7 @@ AXIS views – students module.
 
 import logging
 import re
+from django.core.cache import cache
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import JsonResponse, Http404
 from django.contrib import messages
@@ -81,6 +82,68 @@ def mobile_student_profile(request, schema_name, student_id):
     context = get_student_profile_context(request, schema_name, student_id)
     return render(request, 'mobile/student_profile.html', context)
 
+
+@require_tenant_type(['school'])
+@require_school_feature('students')
+@require_http_methods(['POST'])
+def student_reset_password(request, schema_name, student_id):
+    from ..models import StudentCredential, Student
+    new_password = request.POST.get('new_password')
+    confirm_password = request.POST.get('confirm_password')
+    if not new_password or not confirm_password or new_password != confirm_password:
+        message = 'Password fields are required and must match.'
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'success': False, 'message': message}, status=400)
+        messages.error(request, message)
+        return redirect('student_profile', schema_name=schema_name, student_id=student_id)
+    if len(new_password) < 12 or not any(c.isupper() for c in new_password) or not any(c.isdigit() for c in new_password) or not any(c in '!@#$%^&*' for c in new_password):
+        message = 'Password must contain at least 12 chars, one uppercase, one digit, and one symbol.'
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'success': False, 'message': message}, status=400)
+        messages.error(request, message)
+        return redirect('student_profile', schema_name=schema_name, student_id=student_id)
+    with schema_context('public'):
+        credential = StudentCredential.objects.filter(student_id=student_id, schema_name=schema_name).first()
+        if credential is None:
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                return JsonResponse({'success': False, 'message': 'Student credential not found.'}, status=404)
+            messages.error(request, 'Student credential not found.')
+            return redirect('student_profile', schema_name=schema_name, student_id=student_id)
+        credential.set_password(new_password)
+        StudentCredential.objects.filter(pk=credential.pk).update(
+            password=credential.password,
+            visible_password=new_password,
+        )
+    cache.set(f'student_session_token:{schema_name}:{student_id}', 'logged_out', 1800)
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+        return JsonResponse({'success': True, 'message': 'Student password reset successfully. All active sessions are logged out.'})
+    messages.success(request, 'Student password reset successfully.')
+    return redirect('student_profile', schema_name=schema_name, student_id=student_id)
+
+
+@require_tenant_type(['school'])
+@require_school_feature('students')
+@require_http_methods(['POST'])
+def student_toggle_biometric(request, schema_name, student_id):
+    from ..models import Student
+    enabled = str(request.POST.get('enabled', '')).strip().lower() in ('true', '1', 'yes', 'on')
+    with schema_context(schema_name):
+        student = get_object_or_404(Student, id=student_id)
+        student.biometric_login_enabled = enabled
+        student.save(update_fields=['biometric_login_enabled'])
+    message = (
+        'Biometric login enabled for this student.'
+        if enabled else
+        'Biometric login disabled for this student.'
+    )
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+        return JsonResponse({'success': True, 'enabled': enabled, 'message': message})
+    messages.success(
+        request,
+        message,
+    )
+    return redirect('student_profile', schema_name=schema_name, student_id=student_id)
+
 @require_tenant_type(['school'])
 @require_school_feature('students')
 def student_search_api(request, schema_name):
@@ -98,7 +161,15 @@ def add_student(request, schema_name):
         if request.method == 'POST':
             student, form = create_student_from_payload(schema_name, request.POST)
             if student:
-                messages.success(request, f'Student {student.name} added successfully. Roll No: {student.roll_number}')
+                credential = student.ensure_student_credential(force_new=False)
+                password = getattr(credential, 'raw_password', None) or getattr(credential, 'visible_password', None)
+                if credential:
+                    messages.success(
+                        request,
+                        f'Student {student.name} added successfully. Username: {credential.username} | Password: {password}',
+                    )
+                else:
+                    messages.success(request, f'Student {student.name} added successfully. Roll No: {student.roll_number}')
                 return redirect('student_list', schema_name=schema_name)
         else:
             form = StudentForm(wing_school=tenant.tenant_type == 'wing_school')
@@ -135,7 +206,18 @@ def sync_offline_student_api(request, schema_name):
     else:
         student, form = create_student_from_payload(schema_name, payload)
     if student:
-        return JsonResponse({'ok': True, 'student_id': student.id, 'roll_number': student.roll_number})
+        credential = student.ensure_student_credential(force_new=False)
+        return JsonResponse({
+            'ok': True,
+            'student_id': student.id,
+            'roll_number': student.roll_number,
+            'username': credential.username if credential else None,
+            'password': (
+                getattr(credential, 'raw_password', None)
+                or getattr(credential, 'visible_password', None)
+                if credential else None
+            ),
+        })
     return JsonResponse({'ok': False, 'errors': json.loads(form.errors.as_json())}, status=400)
 
 @require_tenant_type(['school'])
@@ -146,7 +228,12 @@ def add_student_mobile(request, schema_name):
         if request.method == 'POST':
             student, form = create_student_from_payload(schema_name, request.POST)
             if student:
-                messages.success(request, f'Student {student.name} added successfully. Roll No: {student.roll_number}')
+                credential = student.ensure_student_credential(force_new=False)
+                password = getattr(credential, 'raw_password', None) or getattr(credential, 'visible_password', None)
+                messages.success(
+                    request,
+                    f'Student {student.name} added successfully. Username: {credential.username} | Password: {password}',
+                )
                 return redirect('mobile_student_list', schema_name=schema_name)
         else:
             form = StudentForm(wing_school=tenant.tenant_type == 'wing_school')

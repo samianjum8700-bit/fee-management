@@ -1,0 +1,27 @@
+{% extends 'mobile/student/base.html' %}
+{% load static %}
+{% block title %}Student Login{% endblock %}
+{% block extra_head %}
+<script src="{% static 'js/student_biometric.js' %}" defer></script>
+<style>
+  .login-wrap{max-width:400px;margin:38px auto}.login-wrap h1{margin:0 0 6px}.login-wrap p{color:var(--muted);margin:0 0 18px}
+  .alert{padding:11px 12px;border-radius:12px;background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;margin-bottom:12px;font-weight:700}
+  .field{display:grid;gap:6px;margin-bottom:12px}.field label{font-size:.78rem;font-weight:800;color:var(--muted);text-transform:uppercase}
+  .field input{width:100%;border:1.5px solid var(--border);border-radius:12px;padding:12px;background:#f8fafc;font-size:.94rem}
+</style>
+{% endblock %}
+{% block body %}
+<div class="login-wrap">
+  <div class="card">
+    <h1>Student Portal</h1>
+    <p>Sign in with the username and password provided by your school.</p>
+    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+    <form id="studentLoginForm" method="post">
+      {% csrf_token %}
+      <div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" required></div>
+      <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

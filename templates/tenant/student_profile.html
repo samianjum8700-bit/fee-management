@@ -440,6 +440,39 @@
     <div class="pf-info"><div class="label">Custom Fee</div><div class="value">₹{{ student.custom_fee }}</div></div>
   </div>
 
+  <div class="pf-t-card" style="margin-bottom:22px">
+    <div class="pf-t-head">
+      <span class="tc-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+      </span>
+      <span class="tc-title">Student Portal Access</span>
+    </div>
+    {% if request.session.school_admin_authenticated %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px">
+      <div class="pf-info"><div class="label">Username</div><div class="value" style="font-family:monospace">{{ credential.username|default:"Not provisioned" }}</div></div>
+      <div class="pf-info"><div class="label">Password</div><input type="text" value="{{ credential.visible_password|default:credential.raw_password|default:'********' }}" readonly style="width:100%;padding:8px;border:1px solid #dbe5ec;border-radius:8px"></div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px">
+      <strong>Biometric:</strong>
+      <span>{{ biometric_login_enabled|yesno:"Enabled,Disabled" }}</span>
+      <span>({{ biometric_device_count }} registered device{{ biometric_device_count|pluralize }})</span>
+      <form method="post" action="{% url 'student_toggle_biometric' schema_name=tenant.schema_name student_id=student.id %}" style="display:inline">
+        {% csrf_token %}
+        <input type="hidden" name="enabled" value="{% if biometric_login_enabled %}false{% else %}true{% endif %}">
+        <button type="submit" class="btn" style="border:1px solid #dbe5ec;padding:8px 12px">{% if biometric_login_enabled %}Disable{% else %}Enable{% endif %} biometric</button>
+      </form>
+    </div>
+    <form method="post" action="{% url 'student_reset_password' schema_name=tenant.schema_name student_id=student.id %}" style="display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) auto;gap:8px;align-items:end">
+      {% csrf_token %}
+      <label>New password<input type="password" name="new_password" required style="width:100%;padding:9px;border:1px solid #dbe5ec;border-radius:8px"></label>
+      <label>Confirm password<input type="password" name="confirm_password" required style="width:100%;padding:9px;border:1px solid #dbe5ec;border-radius:8px"></label>
+      <button type="submit" class="btn btn-primary" style="height:39px">Reset password</button>
+    </form>
+    {% else %}
+    <p>School administrator access is required to manage student credentials.</p>
+    {% endif %}
+  </div>
+
   <!-- ═══ TEACHERS ═══ -->
   <div class="pf-teacher-section">
     <div class="pf-t-card">

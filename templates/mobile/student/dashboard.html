@@ -1,0 +1,29 @@
+{% extends 'mobile/student/base.html' %}
+{% block title %}Student Dashboard{% endblock %}
+{% block body %}
+<div class="card" style="color:#fff;background:linear-gradient(135deg,#2563eb,#0ea5e9);margin-bottom:14px">
+  <div style="font-size:.72rem;text-transform:uppercase;letter-spacing:.12em;opacity:.82">Student Dashboard</div>
+  <h1 style="margin:5px 0">{{ student.name }}</h1>
+  <div>Roll No: {{ student.roll_number }} · {{ student.grade }}{% if student.section %}-{{ student.section }}{% endif %}</div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px">
+  <div class="card"><div style="color:var(--muted);font-size:.72rem">Fee</div><strong>{{ total_fee|floatformat:0 }}</strong></div>
+  <div class="card"><div style="color:var(--muted);font-size:.72rem">Paid</div><strong>{{ paid_fee|floatformat:0 }}</strong></div>
+  <div class="card"><div style="color:var(--muted);font-size:.72rem">Pending</div><strong>{{ pending_fee|floatformat:0 }}</strong></div>
+</div>
+<div class="card" style="margin-bottom:14px">
+  <h2 style="margin-top:0">Profile details</h2>
+  <p><strong>Father:</strong> {{ student.father_name }}</p>
+  <p><strong>Mobile:</strong> {{ student.parent_mobile }}</p>
+  <p><strong>Status:</strong> {{ student.get_status_display }}</p>
+  <a class="btn" style="background:#eaf2ff;color:#1d4ed8" href="/portal/student/profile/">View profile</a>
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Recent fees</h2>
+  {% for fee in fee_records %}
+    <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding:9px 0">
+      <span>{{ fee.month }}/{{ fee.year }}</span><strong>{{ fee.status|title }}</strong>
+    </div>
+  {% empty %}<p style="color:var(--muted)">No fee records available.</p>{% endfor %}
+</div>
+{% endblock %}

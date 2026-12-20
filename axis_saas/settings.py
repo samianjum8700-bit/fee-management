@@ -2,6 +2,7 @@ import environ
 import os
 from pathlib import Path
 from urllib.parse import urlparse
+from django.core.exceptions import ImproperlyConfigured
 
 env = environ.Env(DEBUG=(bool, False))
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,7 +23,7 @@ def get_csrf_trusted_origins():
     return origins
 
 
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-fallback-for-build-only')
+SECRET_KEY = os.environ.get('SECRET_KEY')
 PUBLIC_URL = os.environ.get('PUBLIC_URL') or os.environ.get('APP_URL') or os.environ.get('SITE_URL') or 'http://localhost:8000'
 WEBAUTHN_RP_ID = os.environ.get('WEBAUTHN_RP_ID') or urlparse(PUBLIC_URL).hostname or 'localhost'
 WEBAUTHN_ORIGIN = os.environ.get('WEBAUTHN_ORIGIN') or PUBLIC_URL.rstrip('/')
@@ -57,10 +58,19 @@ elif not _HAS_DATABASE_URL and not _ENVIRONMENT:
 else:
     DEBUG = False
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '').split(',') if os.environ.get('ALLOWED_HOSTS') else ['*']
-# Auto-add local development hosts when DEBUG is True
-if DEBUG:
-    ALLOWED_HOSTS += ['127.0.0.1', 'localhost']
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-local-development-only'
+    else:
+        raise ImproperlyConfigured('SECRET_KEY must be configured when DEBUG is disabled.')
+
+_ALLOWED_HOSTS_ENV = os.environ.get('ALLOWED_HOSTS', '')
+if _ALLOWED_HOSTS_ENV.strip():
+    ALLOWED_HOSTS = [host.strip() for host in _ALLOWED_HOSTS_ENV.split(',') if host.strip()]
+elif DEBUG:
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
+else:
+    raise ImproperlyConfigured('ALLOWED_HOSTS must be configured when DEBUG is disabled.')
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -68,6 +78,7 @@ MIDDLEWARE = [
     'django.contrib.sessions.middleware.SessionMiddleware',
     'axis_saas.middleware.url_tenant_middleware.URLPathTenantMiddleware',
     'axis_saas.middleware.staff_tenant_middleware.StaffTenantMiddleware',
+    'axis_saas.middleware.student_tenant_middleware.StudentTenantMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -189,6 +200,8 @@ DATABASE_ROUTERS = (
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_DOMAIN = None
 CSRF_COOKIE_DOMAIN = None
+SESSION_COOKIE_SECURE = _ENVIRONMENT == 'production'
+CSRF_COOKIE_SECURE = _ENVIRONMENT == 'production'
 SESSION_ENGINE = 'axis_saas.session_backend'
 SESSION_SAVE_EVERY_REQUEST = False
 CSRF_TRUSTED_ORIGINS = get_csrf_trusted_origins()

@@ -1,0 +1,14 @@
+{% extends 'mobile/student/base.html' %}
+{% load static %}
+{% block title %}Biometric Setup{% endblock %}
+{% block extra_head %}
+<script src="{% static 'js/student_biometric.js' %}" defer></script>
+{% endblock %}
+{% block body %}
+<div class="card" style="text-align:center">
+  <h1>Secure your account</h1>
+  <p style="color:var(--muted)">Register this device for fingerprint or face verification.</p>
+  <div id="studentBiometricError" class="alert" style="display:none"></div>
+  <button id="enableStudentBiometricBtn" class="btn btn-primary" type="button">Register this device</button>
+</div>
+{% endblock %}

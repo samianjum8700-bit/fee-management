@@ -1,5 +1,6 @@
 import functools
 import logging
+import re
 
 from django.contrib import admin
 from django.urls import path, re_path, include
@@ -62,7 +63,11 @@ from .views.staff_extras import (
 )
 from .views.staff_portal import staff_login, staff_logout
 from .views.classes import class_strength_api, assign_class_teacher
-from .views.students import students_by_teacher
+from .views.students import (
+    students_by_teacher,
+    student_reset_password,
+    student_toggle_biometric,
+)
 from .pwa_views import manifest, service_worker
 from .views import voucher_status_api, generate_voucher_api, voucher_html_api, global_search_api
 from .views import fee_logs, mobile_fee_logs, global_search_api
@@ -101,6 +106,38 @@ from .views.leave_management import (
     staff_suspend, staff_unsuspend, staff_suspensions_api,
 )
 
+PORTAL_FEATURE_PATHS = (
+    ('/api/attendance/', ('attendance_management',)),
+    ('/attendance/', ('attendance_management',)),
+    ('/api/timetable/', ('timetable_management',)),
+    ('/timetable/', ('timetable_management',)),
+    ('/leave/', ('leave_management',)),
+    ('/api/staff/', ('staff_management',)),
+    ('/staff/', ('staff_management',)),
+    ('/stock/', ('stock_management',)),
+    ('/sell/', ('stock_management',)),
+    ('/api/products/', ('stock_management',)),
+    ('/fee/structure/', ('fee_structure',)),
+    ('/fee/settings/', ('fee_settings',)),
+    ('/fee/', ('fee_collection',)),
+    ('/vouchers/', ('fee_collection',)),
+    ('/api/fee-collection/', ('fee_collection',)),
+    ('/api/receipts/', ('fee_collection',)),
+    ('/api/student-search/', ('students',)),
+    ('/api/students/', ('students',)),
+    ('/api/sync-offline-student/', ('students',)),
+    ('/api/student/', ('students',)),
+    ('/students/', ('students',)),
+    ('/defaulters/', ('defaulters',)),
+    ('/reports/', ('reports',)),
+    ('/teachers/', ('class_management',)),
+    ('/subjects/', ('class_management',)),
+    ('/assignments/', ('class_management',)),
+    ('/classes/', ('class_management',)),
+    ('/my-classes/', ('classes_management',)),
+    ('/api/class-strength/', ('classes_management',)),
+    ('/dashboard/', ('dashboard',)),
+)
 
 
 def saas_homepage(request):
@@ -139,6 +176,31 @@ def portal_wrapper(view_func):
             raise Http404(f"Tenant schema '{schema_name}' does not exist.")
         # Store tenant in request for convenience
         request.tenant = tenant
+
+        route_parts = request.path_info.strip('/').split('/')
+        tenant_path = '/' + '/'.join(route_parts[2:]) + '/'
+        required_features = list(getattr(view_func, 'required_school_features', ()))
+        for prefix, feature_keys in PORTAL_FEATURE_PATHS:
+            if tenant_path.startswith(prefix):
+                required_features.extend(feature_keys)
+                break
+
+        if required_features:
+            user_agent = request.META.get('HTTP_USER_AGENT', '')
+            channel = (
+                'mobile'
+                if 'mobile' in route_parts or re.search(
+                    r'Mobile|Android|iP(hone|od|ad)|Opera Mini|IEMobile|BlackBerry|webOS|Fennec|Silk',
+                    user_agent,
+                    re.I,
+                )
+                else 'desktop'
+            )
+            if any(
+                not tenant.is_feature_enabled(feature_key, channel)
+                for feature_key in dict.fromkeys(required_features)
+            ):
+                raise Http404('This school feature is not enabled for this tenant.')
         return view_func(request, schema_name, *args, **kwargs)
     return wrapper
 
@@ -259,6 +321,7 @@ urlpatterns = [
     path('help/', help_home, name='help_home'),
     path('help/<path:resource>', help_asset, name='help_asset'),
     path('portal/staff/', include('axis_saas.staff_urls')),
+    path('portal/student/', include('axis_saas.student_urls')),
     path('portal/<slug:schema_name>/students/teacher/<int:teacher_id>/', portal_wrapper(login_required_for_schema(students_by_teacher)), name='students_by_teacher'),
     path('portal/<slug:schema_name>/api/fee-collection/', portal_wrapper(login_required_for_schema(fee_collection_list_api)), name='fee_collection_list_api'),
     path('portal/<slug:schema_name>/api/receipts/', portal_wrapper(login_required_for_schema(receipt_list_api)), name='receipt_list_api'),
@@ -314,6 +377,8 @@ urlpatterns = [
     path('portal/<slug:schema_name>/students/add/mobile/', add_student_mobile_view, name='add_student_mobile'),
     path('portal/<slug:schema_name>/students/edit/<int:student_id>/', edit_student_view, name='edit_student'),
     path('portal/<slug:schema_name>/students/<int:student_id>/', student_profile_view, name='student_profile'),
+    path('portal/<slug:schema_name>/students/<int:student_id>/reset-password/', portal_wrapper(login_required_for_schema(student_reset_password)), name='student_reset_password'),
+    path('portal/<slug:schema_name>/students/<int:student_id>/toggle-biometric/', portal_wrapper(login_required_for_schema(student_toggle_biometric)), name='student_toggle_biometric'),
     
     # Fee collection
     # Global Search API

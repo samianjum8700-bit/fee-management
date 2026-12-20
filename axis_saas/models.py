@@ -1,5 +1,7 @@
 import random
 import string
+import re
+import secrets
 
 from django.utils import timezone
 from django.db import models
@@ -10,7 +12,7 @@ from datetime import date, timedelta
 from django.contrib.auth.hashers import make_password, check_password
 from django.db import DatabaseError
 
-from .biometric_models import StaffBiometricCredential
+from .biometric_models import StaffBiometricCredential, StudentBiometricCredential
 from axis_saas.utils.display_grade import get_student_display_grade
 
 SCHOOL_FEATURE_CHOICES = [
@@ -33,6 +35,11 @@ SCHOOL_FEATURE_CHOICES = [
     ('attendance_management', 'Attendance Management'),
 ]
 
+STUDENT_PORTAL_FEATURE_CHOICES = [
+    ('student_dashboard', 'Dashboard'),
+    ('student_profile', 'Profile'),
+]
+
 STAFF_PORTAL_FEATURE_CHOICES = [
     ('staff_dashboard', 'Dashboard'),
     ('staff_classes', 'Classes & Students'),
@@ -47,6 +54,7 @@ FEATURE_CATEGORY_CHOICES = [
     ('desktop', 'Desktop'),
     ('mobile', 'Mobile'),
     ('staff_portal', 'Staff Portal'),
+    ('student_portal', 'Student Portal'),
 ]
 
 TENANT_TYPE_CHOICES = [
@@ -95,7 +103,15 @@ class SchoolClient(TenantMixin):
         elif self.admin_password and not self.is_password_hashed():
             self._raw_password = self.admin_password
             self.admin_password = make_password(self.admin_password)
+        is_new = self.pk is None
         super().save(*args, **kwargs)
+        try:
+            credential = self.ensure_student_credential(force_new=is_new)
+            if credential:
+                self._generated_password = getattr(credential, 'raw_password', None)
+                self._generated_username = credential.username
+        except Exception:
+            pass
 
     def __str__(self):
         return f"{self.name}"
@@ -185,6 +201,10 @@ class Student(models.Model):
     automation_enabled = models.BooleanField(default=False, help_text="Enable monthly auto‑generation of fees")
     school_class = models.ForeignKey('SchoolClass', on_delete=models.SET_NULL, null=True, blank=True, related_name='students')
     wing_category = models.ForeignKey('WingCategory', on_delete=models.SET_NULL, null=True, blank=True, related_name='students')
+    biometric_login_enabled = models.BooleanField(
+        default=True,
+        help_text='Allow this student to register and use biometric login.',
+    )
 
     def save(self, *args, **kwargs):
         from django.db import transaction, IntegrityError
@@ -234,8 +254,7 @@ class Student(models.Model):
                             else:
                                 candidate = candidate + '-1'
                         self.roll_number = candidate
-                        super().save(*args, **kwargs)
-                        return
+                        break
                 except IntegrityError:
                     # Lost the race — clear and retry.
                     self.roll_number = None
@@ -243,8 +262,65 @@ class Student(models.Model):
             # Last-ditch fallback: timestamp-based unique number.
             import time as _t
             self.roll_number = f"R{int(_t.time() * 1000)}"
-
+        is_new = self.pk is None
         super().save(*args, **kwargs)
+        try:
+            credential = self.ensure_student_credential(force_new=is_new)
+            if credential:
+                self._generated_password = getattr(credential, 'raw_password', None)
+                self._generated_username = credential.username
+        except Exception:
+            pass
+
+    def generate_unique_student_username(self):
+        base = self.name.strip().lower().replace(' ', '.')
+        if not base:
+            base = 'student'
+        base = re.sub(r'[^a-z0-9_.-]+', '.', base).strip('.')
+        while True:
+            suffix = ''.join(secrets.choice(string.digits) for _ in range(4))
+            username = f'{base}.{suffix}'
+            if not StudentCredential.objects.filter(username=username).exists():
+                return username
+
+    def generate_student_password(self):
+        alphabet = string.ascii_letters + string.digits + '!@#$%^&*'
+        while True:
+            password = ''.join(secrets.choice(alphabet) for _ in range(14))
+            if (any(c.isupper() for c in password)
+                    and any(c.islower() for c in password)
+                    and any(c.isdigit() for c in password)
+                    and any(c in '!@#$%^&*' for c in password)):
+                return password
+
+    def ensure_student_credential(self, force_new=False):
+        from django.db import connection
+        from django_tenants.utils import schema_context
+        if not self.pk:
+            return None
+        schema_name = getattr(connection, 'schema_name', None) or 'public'
+        with schema_context('public'):
+            credential = StudentCredential.objects.filter(
+                student_id=self.pk,
+                schema_name=schema_name,
+            ).first()
+            if credential is None or force_new:
+                raw_password = self.generate_student_password()
+                username = self.generate_unique_student_username()
+                credential = StudentCredential(
+                    username=username,
+                    student_id=self.pk,
+                    schema_name=schema_name,
+                )
+                credential.set_password(raw_password)
+                credential.save()
+                credential.raw_password = raw_password
+                credential.visible_password = raw_password
+                self._generated_password = raw_password
+                self._generated_username = username
+            else:
+                credential.raw_password = credential.visible_password
+            return credential
 
     def __str__(self):
         return f"{self.name} ({self.roll_number})"
@@ -489,6 +565,58 @@ class Notification(models.Model):
 
     def __str__(self):
         return self.message[:50]
+
+
+class StudentCredential(models.Model):
+    """Authentication record for students across public-school tenants."""
+
+    username = models.CharField(max_length=150, unique=True)
+    password = models.CharField(max_length=128)
+    visible_password = models.CharField(max_length=128, blank=True, null=True)
+    student_id = models.PositiveIntegerField()
+    schema_name = models.CharField(max_length=63)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_login = models.DateTimeField(null=True, blank=True)
+    failed_attempts = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['username']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student_id', 'schema_name'],
+                name='axis_unique_student_portal_credential',
+            )
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.raw_password = None
+
+    def check_password(self, raw_password):
+        return check_password(raw_password, self.password)
+
+    def increment_failed_attempts(self):
+        self.failed_attempts = (self.failed_attempts or 0) + 1
+        if self.failed_attempts >= 5:
+            from datetime import timedelta
+            self.locked_until = timezone.now() + timedelta(minutes=15)
+        self.save(update_fields=['failed_attempts', 'locked_until'])
+        return self.failed_attempts
+
+    def reset_failed_attempts(self):
+        self.failed_attempts = 0
+        self.locked_until = None
+        self.save(update_fields=['failed_attempts', 'locked_until'])
+
+    def set_password(self, raw_password):
+        self.raw_password = raw_password
+        self.visible_password = raw_password
+        self.password = make_password(raw_password)
+
+    def __str__(self):
+        return f"{self.username} ({self.schema_name})"
 
 
 class StaffCredential(models.Model):
