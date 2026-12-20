@@ -12,16 +12,30 @@ def backfill_student_credentials(apps, schema_editor):
     Student = apps.get_model('axis_saas', 'Student')
     StudentCredential = apps.get_model('axis_saas', 'StudentCredential')
 
-    for tenant in SchoolClient.objects.all().iterator():
+    with schema_context('public'):
+        tenants = list(SchoolClient.objects.all().iterator())
+
+    for tenant in tenants:
         with schema_context(tenant.schema_name):
-            for student in Student.objects.all().iterator():
+            # Use only columns that existed before this migration.  The
+            # historical Student model includes biometric_login_enabled,
+            # but django-tenants can execute this public RunPython before
+            # tenant schemas receive the AddField operation. Selecting
+            # values_list avoids that forward-reference column failure.
+            student_rows = list(Student.objects.values_list(
+                'pk',
+                'name',
+            ).iterator())
+
+        with schema_context('public'):
+            for student_id, name in student_rows:
                 credential = StudentCredential.objects.filter(
-                    student_id=student.pk,
+                    student_id=student_id,
                     schema_name=tenant.schema_name,
                 ).first()
                 if credential:
                     continue
-                base = (student.name or 'student').strip().lower().replace(' ', '.')
+                base = (name or 'student').strip().lower().replace(' ', '.')
                 base = ''.join(char if char.isalnum() or char in '_.-' else '.' for char in base).strip('.') or 'student'
                 while True:
                     suffix = ''.join(secrets.choice(string.digits) for _ in range(4))
@@ -42,7 +56,7 @@ def backfill_student_credentials(apps, schema_editor):
                     username=username,
                     password=make_password(raw_password),
                     visible_password=raw_password,
-                    student_id=student.pk,
+                    student_id=student_id,
                     schema_name=tenant.schema_name,
                     is_active=True,
                 )

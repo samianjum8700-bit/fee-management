@@ -38,6 +38,7 @@ class StudentPortalTests(TestCase):
         )
         self.assertTrue(credential.username.startswith('ayesha.khan'))
         self.assertTrue(credential.check_password(credential.raw_password or credential.visible_password))
+        self.assertNotEqual(credential.password, credential.visible_password)
 
         response = self.client.post(
             '/portal/student/login/',

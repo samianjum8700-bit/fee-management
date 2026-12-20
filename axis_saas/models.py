@@ -103,15 +103,7 @@ class SchoolClient(TenantMixin):
         elif self.admin_password and not self.is_password_hashed():
             self._raw_password = self.admin_password
             self.admin_password = make_password(self.admin_password)
-        is_new = self.pk is None
         super().save(*args, **kwargs)
-        try:
-            credential = self.ensure_student_credential(force_new=is_new)
-            if credential:
-                self._generated_password = getattr(credential, 'raw_password', None)
-                self._generated_username = credential.username
-        except Exception:
-            pass
 
     def __str__(self):
         return f"{self.name}"
@@ -234,7 +226,9 @@ class Student(models.Model):
         # IntegrityError before falling back to a timestamp-based
         # unique number. Non-numeric roll numbers are handled by
         # scanning upward from the previously observed maximum.
+        saved_here = False
         if not self.roll_number:
+            allocated_roll_number = False
             for _attempt in range(5):
                 try:
                     with transaction.atomic():
@@ -254,16 +248,21 @@ class Student(models.Model):
                             else:
                                 candidate = candidate + '-1'
                         self.roll_number = candidate
+                        allocated_roll_number = True
+                        super().save(*args, **kwargs)
+                        saved_here = True
                         break
                 except IntegrityError:
                     # Lost the race — clear and retry.
                     self.roll_number = None
                     continue
-            # Last-ditch fallback: timestamp-based unique number.
-            import time as _t
-            self.roll_number = f"R{int(_t.time() * 1000)}"
+            if not allocated_roll_number:
+                # Last-ditch fallback: timestamp-based unique number.
+                import time as _t
+                self.roll_number = f"R{int(_t.time() * 1000)}"
         is_new = self.pk is None
-        super().save(*args, **kwargs)
+        if not saved_here:
+            super().save(*args, **kwargs)
         try:
             credential = self.ensure_student_credential(force_new=is_new)
             if credential:
