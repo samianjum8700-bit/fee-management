@@ -14,6 +14,7 @@ from webauthn.helpers.structs import (
     AttestationConveyancePreference,
     PublicKeyCredentialDescriptor,
     PublicKeyCredentialType,
+    UserVerificationRequirement,
 )
 from webauthn.helpers.exceptions import (
     InvalidAuthenticationResponse,
@@ -77,6 +78,8 @@ def student_biometric_registration_options(request):
         student = Student.objects.filter(pk=student_id).first()
     if not student:
         return JsonResponse({'error': 'Student not found.'}, status=404)
+    if not getattr(student, 'biometric_login_enabled', True):
+        return JsonResponse({'ok': False, 'error': 'Biometric login is disabled for this student.'}, status=403)
     with schema_context('public'):
         credential = StudentCredential.objects.filter(student_id=student_id, schema_name=schema_name).first()
     options = generate_registration_options(
@@ -190,6 +193,7 @@ def student_biometric_prepare_login(request):
             PublicKeyCredentialDescriptor(id=item.credential_id_bytes, type=PublicKeyCredentialType.PUBLIC_KEY)
             for item in biometrics
         ],
+        user_verification=UserVerificationRequirement.PREFERRED,
     )
     request.session['student_pending_biometric_login'] = {
         'credential_id': credential.pk,
@@ -197,6 +201,7 @@ def student_biometric_prepare_login(request):
         'student_id': student.pk,
         'schema_name': credential.schema_name,
         'challenge': bytes_to_base64url(options.challenge),
+        'credential_ids': [item.credential_id for item in biometrics],
     }
     return JsonResponse({'ok': True, 'biometric_enabled': True, 'options': options_to_json_dict(options)})
 
@@ -229,6 +234,9 @@ def student_biometric_complete_login(request):
         return JsonResponse({'ok': False, 'error': 'Student account is inactive or locked.'}, status=403)
     assertion = payload.get('assertion') or payload
     credential_id = assertion.get('id') or assertion.get('credential_id') or ''
+    if credential_id not in pending.get('credential_ids', []):
+        request.session.pop('student_pending_biometric_login', None)
+        return JsonResponse({'ok': False, 'error': 'This device is not registered for this account.'}, status=403)
     with schema_context('public'):
         biometric = StudentBiometricCredential.objects.filter(
             student_id=pending['student_id'],

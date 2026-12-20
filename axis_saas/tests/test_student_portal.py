@@ -114,3 +114,27 @@ class StudentPortalTests(TestCase):
         self.assertTrue(reset.json()['success'])
         credential.refresh_from_db()
         self.assertTrue(credential.check_password('StrongPass123!'))
+
+    def test_disabled_biometric_bypasses_setup_and_redirects_dashboard(self):
+        credential = StudentCredential.objects.get(
+            student_id=self.student.id,
+            schema_name=self.tenant.schema_name,
+        )
+        with schema_context(self.tenant.schema_name):
+            self.student.biometric_login_enabled = False
+            self.student.save(update_fields=['biometric_login_enabled'])
+        StudentBiometricCredential.objects.create(
+            student_id=self.student.id,
+            schema_name=self.tenant.schema_name,
+            credential_id='disabled-device',
+            public_key='device-key',
+        )
+
+        response = self.client.post(
+            '/portal/student/login/',
+            {'username': credential.username, 'password': credential.visible_password},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.redirect_chain[-1][0], '/portal/student/dashboard/')
+        self.assertEqual(self.client.session.get('student_id'), self.student.id)

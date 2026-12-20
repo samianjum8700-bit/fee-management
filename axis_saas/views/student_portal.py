@@ -1,6 +1,7 @@
 import secrets
 import uuid
 from datetime import timedelta
+from functools import wraps
 
 from django.core.cache import cache
 from django.http import JsonResponse
@@ -44,6 +45,27 @@ def require_student_login(view_func):
             return redirect('student_login')
         return view_func(request, *args, **kwargs)
     return wrapped
+
+
+def require_student_feature(feature_key):
+    def decorator(view_func):
+        @wraps(view_func)
+        def wrapped(request, *args, **kwargs):
+            schema_name = request.session.get('student_schema_name')
+            with schema_context('public'):
+                tenant = SchoolClient.objects.filter(schema_name=schema_name).first()
+            if tenant is None or not tenant.is_channel_enabled('student_portal'):
+                request.session.flush()
+                return redirect('student_login')
+            if (
+                not isinstance(tenant.enabled_features, list)
+                and not tenant.is_feature_enabled(feature_key, 'student_portal')
+            ):
+                from django.http import Http404
+                raise Http404('This student portal feature is not enabled for this tenant.')
+            return view_func(request, *args, **kwargs)
+        return wrapped
+    return decorator
 
 
 @never_cache
@@ -120,6 +142,7 @@ def student_logout(request):
 @never_cache
 @require_student_login
 @require_http_methods(['GET'])
+@require_student_feature('student_profile')
 def student_biometric_setup(request):
     schema_name = request.session['student_schema_name']
     with schema_context(schema_name):
@@ -131,6 +154,7 @@ def student_biometric_setup(request):
 
 @never_cache
 @require_student_login
+@require_student_feature('student_dashboard')
 def student_dashboard(request):
     schema_name = request.session['student_schema_name']
     with schema_context(schema_name):
@@ -155,6 +179,7 @@ def student_dashboard(request):
 @never_cache
 @require_student_login
 @require_http_methods(['GET'])
+@require_student_feature('student_profile')
 def student_profile(request):
     schema_name = request.session['student_schema_name']
     with schema_context(schema_name):
