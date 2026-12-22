@@ -102,6 +102,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'axis_saas.context_processors.tenant_processor',   # ✅ ADD THIS LINE
                 'axis_saas.context_processors.staff_portal_features',
+                'axis_saas.context_processors.student_portal_navigation',
                 'axis_saas.context_processors.ai_assistant_context',
                 'axis_saas.context_processors.ai_assistant_context',
             ],

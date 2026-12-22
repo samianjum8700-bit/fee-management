@@ -11,12 +11,29 @@
   <div class="card"><div style="color:var(--muted);font-size:.72rem">Paid</div><strong>{{ paid_fee|floatformat:0 }}</strong></div>
   <div class="card"><div style="color:var(--muted);font-size:.72rem">Pending</div><strong>{{ pending_fee|floatformat:0 }}</strong></div>
 </div>
+{% if student_attendance_enabled %}
+<div class="card" style="margin-bottom:14px">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+    <div>
+      <div style="color:var(--muted);font-size:.72rem;text-transform:uppercase;font-weight:800;letter-spacing:.08em">Attendance · {{ attendance_context.attendance_month_label }}</div>
+      <strong style="font-size:1.6rem;color:var(--accent)">{% if attendance_context.attendance_rate != None %}{{ attendance_context.attendance_rate }}%{% else %}—{% endif %}</strong>
+      <div style="font-size:.8rem;color:var(--muted)">{{ attendance_context.attendance_day_count }} days with marks</div>
+    </div>
+    <a class="btn" style="background:#eaf2ff;color:#1d4ed8" href="{% url 'student_attendance' %}">View details</a>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:.75rem">
+    <span>Present <strong>{{ attendance_context.attendance_present }}</strong></span>
+    <span>Absent <strong>{{ attendance_context.attendance_absent }}</strong></span>
+    <span>Late <strong>{{ attendance_context.attendance_late }}</strong></span>
+  </div>
+</div>
+{% endif %}
 <div class="card" style="margin-bottom:14px">
   <h2 style="margin-top:0">Profile details</h2>
   <p><strong>Father:</strong> {{ student.father_name }}</p>
   <p><strong>Mobile:</strong> {{ student.parent_mobile }}</p>
   <p><strong>Status:</strong> {{ student.get_status_display }}</p>
-  <a class="btn" style="background:#eaf2ff;color:#1d4ed8" href="/portal/student/profile/">View profile</a>
+  <a class="btn" style="background:#eaf2ff;color:#1d4ed8" href="{% url 'student_profile_portal' %}">View profile</a>
 </div>
 <div class="card">
   <h2 style="margin-top:0">Recent fees</h2>

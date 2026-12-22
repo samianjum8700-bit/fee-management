@@ -1,10 +1,12 @@
 import secrets
 import uuid
+import calendar
 from datetime import timedelta
 from functools import wraps
+from collections import Counter, defaultdict
 
 from django.core.cache import cache
-from django.http import JsonResponse
+from django.http import JsonResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -57,19 +59,28 @@ def require_student_feature(feature_key):
             if tenant is None or not tenant.is_student_portal_enabled():
                 request.session.flush()
                 return redirect('student_login')
-            if not isinstance(tenant.enabled_features, list):
+            if isinstance(tenant.enabled_features, list):
+                feature_enabled = (
+                    tenant.is_feature_enabled('attendance_management')
+                    if feature_key == 'student_attendance'
+                    else bool(tenant.enabled_features)
+                )
+                if not feature_enabled:
+                    raise Http404('This student portal feature is not enabled for this tenant.')
+            else:
                 if (
                     isinstance(tenant.enabled_features, dict)
                     and 'student_portal' in tenant.enabled_features
                 ):
                     feature_enabled = tenant.is_feature_enabled(feature_key, 'student_portal')
+                elif feature_key == 'student_attendance':
+                    feature_enabled = tenant.is_student_attendance_enabled()
                 else:
                     feature_enabled = (
                         tenant.is_feature_enabled('students', 'desktop')
                         or tenant.is_feature_enabled('students', 'mobile')
                     )
                 if not feature_enabled:
-                    from django.http import Http404
                     raise Http404('This student portal feature is not enabled for this tenant.')
             return view_func(request, *args, **kwargs)
         return wrapped
@@ -173,6 +184,15 @@ def student_dashboard(request):
         attendance_today = StudentAttendance.objects.filter(student=student, date=today).first()
         total_fee = sum((record.total_amount for record in all_fee_records), 0)
         paid_fee = sum((record.paid_amount for record in all_fee_records), 0)
+    with schema_context('public'):
+        tenant = SchoolClient.objects.filter(schema_name=schema_name).first()
+    attendance_enabled = bool(
+        tenant and tenant.is_student_attendance_enabled()
+    )
+    attendance_context = (
+        _student_attendance_context(request, student, schema_name)
+        if attendance_enabled else {}
+    )
     return render(request, 'mobile/student/dashboard.html', {
         'student': student,
         'fee_records': fee_records,
@@ -181,6 +201,8 @@ def student_dashboard(request):
         'paid_fee': paid_fee,
         'pending_fee': total_fee - paid_fee,
         'schema_name': schema_name,
+        'attendance_context': attendance_context,
+        'student_attendance_enabled': attendance_enabled,
     })
 
 
@@ -206,4 +228,142 @@ def student_profile(request):
         'student': student,
         'credential': credential,
         'biometric_enabled': biometric_enabled,
+    })
+
+
+def _student_attendance_context(request, student, schema_name):
+    today = timezone.localdate()
+    month_value = (request.GET.get('month') or today.strftime('%Y-%m')).strip()
+    try:
+        year, month = (int(part) for part in month_value.split('-', 1))
+        if month < 1 or month > 12 or year < 2000 or year > today.year + 1:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise Http404('Invalid attendance month.')
+
+    first_day = today.replace(year=year, month=month, day=1)
+    last_day = today.replace(year=year, month=month, day=calendar.monthrange(year, month)[1])
+    with schema_context(schema_name):
+        records = list(
+            StudentAttendance.objects
+            .filter(student_id=student.pk, date__gte=first_day, date__lte=last_day)
+            .select_related('school_class', 'teacher', 'marked_by', 'period_timetable')
+            .order_by('-date', 'period_order')
+        )
+
+    by_date = defaultdict(list)
+    for record in records:
+        by_date[record.date].append(record)
+
+    days = []
+    status_counts = Counter()
+    summary_record_count = 0
+    for day, day_records in sorted(by_date.items(), reverse=True):
+        full_day_record = next((row for row in day_records if row.period_order is None), None)
+        summary_records = [full_day_record] if full_day_record else [
+            row for row in day_records if row.period_order is not None
+        ]
+        day_counts = Counter(row.status for row in summary_records)
+        status_counts.update(day_counts)
+        summary_record_count += len(summary_records)
+        day_eligible = sum(day_counts[key] for key in ('present', 'late', 'half_day', 'absent'))
+        day_points = day_counts['present'] + day_counts['late'] + day_counts['half_day'] * 0.5
+        days.append({
+            'date': day,
+            'weekday': day.strftime('%A'),
+            'records': day_records,
+            'full_day': full_day_record,
+            'period_records': [row for row in day_records if row.period_order is not None],
+            'summary_records': summary_records,
+            'present_count': day_counts['present'],
+            'absent_count': day_counts['absent'],
+            'late_count': day_counts['late'],
+            'half_day_count': day_counts['half_day'],
+            'day_rate': round(day_points / day_eligible * 100) if day_eligible else None,
+        })
+
+    eligible = sum(status_counts[key] for key in ('present', 'late', 'half_day', 'absent'))
+    attendance_points = (
+        status_counts['present']
+        + status_counts['late']
+        + (status_counts['half_day'] * 0.5)
+    )
+    return {
+        'attendance_month': month_value,
+        'attendance_month_label': first_day.strftime('%B %Y'),
+        'attendance_previous_month': (
+            (first_day - timedelta(days=1)).strftime('%Y-%m')
+        ),
+        'attendance_next_month': (
+            (last_day + timedelta(days=1)).strftime('%Y-%m')
+        ),
+        'attendance_days': days,
+        'attendance_record_count': len(records),
+        'attendance_mark_count': summary_record_count,
+        'attendance_day_count': len(days),
+        'attendance_status_counts': status_counts,
+        'attendance_present': status_counts['present'],
+        'attendance_absent': status_counts['absent'],
+        'attendance_late': status_counts['late'],
+        'attendance_half_day': status_counts['half_day'],
+        'attendance_excused': status_counts['excused'],
+        'attendance_holiday': status_counts['holiday'],
+        'attendance_rate': round(attendance_points / eligible * 100, 1) if eligible else None,
+        'attendance_has_data': bool(records),
+    }
+
+
+@never_cache
+@require_student_login
+@require_student_feature('student_attendance')
+def student_attendance(request):
+    schema_name = request.session['student_schema_name']
+    with schema_context(schema_name):
+        student = get_object_or_404(Student, pk=request.session['student_id'])
+    context = _student_attendance_context(request, student, schema_name)
+    return render(request, 'mobile/student/attendance.html', {'student': student, **context})
+
+
+@never_cache
+@require_student_login
+@require_http_methods(['GET'])
+@require_student_feature('student_attendance')
+def student_attendance_api(request):
+    schema_name = request.session['student_schema_name']
+    with schema_context(schema_name):
+        student = get_object_or_404(Student, pk=request.session['student_id'])
+    context = _student_attendance_context(request, student, schema_name)
+    return JsonResponse({
+        'ok': True,
+        'student': {
+            'id': student.pk,
+            'name': student.name,
+            'roll_number': student.roll_number,
+        },
+        'month': context['attendance_month'],
+        'summary': {
+            'days_recorded': context['attendance_day_count'],
+            'attendance_rate': context['attendance_rate'],
+            'present': context['attendance_present'],
+            'absent': context['attendance_absent'],
+            'late': context['attendance_late'],
+            'half_day': context['attendance_half_day'],
+            'excused': context['attendance_excused'],
+            'holiday': context['attendance_holiday'],
+        },
+        'days': [{
+            'date': day['date'].isoformat(),
+            'weekday': day['weekday'],
+            'records': [{
+                'period': row.period_order,
+                'status': row.status,
+                'status_display': row.get_status_display(),
+                'source': row.source,
+                'remarks': row.remarks,
+                'class': str(row.school_class) if row.school_class else '',
+                'marked_by': row.marked_by.full_name if row.marked_by else (
+                    row.teacher.full_name if row.teacher else ''
+                ),
+            } for row in day['records']],
+        } for day in context['attendance_days']],
     })

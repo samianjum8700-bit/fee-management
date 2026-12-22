@@ -32,6 +32,25 @@ def staff_portal_features(request):
     return {'staff_portal_features': enabled}
 
 
+def student_portal_navigation(request):
+    schema_name = request.session.get('student_schema_name')
+    features = set()
+    if schema_name:
+        with schema_context('public'):
+            tenant = SchoolClient.objects.filter(schema_name=schema_name).first()
+        if tenant and tenant.is_student_portal_enabled():
+            portal_features = tenant.enabled_features.get('student_portal') if isinstance(tenant.enabled_features, dict) else None
+            if portal_features is None:
+                features.update(('student_dashboard', 'student_profile'))
+                if tenant.is_student_attendance_enabled():
+                    features.add('student_attendance')
+            else:
+                features.update(portal_features)
+                if not tenant.is_student_attendance_enabled():
+                    features.discard('student_attendance')
+    return {'student_portal_features': features}
+
+
 def ai_assistant_context(request):
     provider_ready = bool(
         getattr(settings, 'AI_ASSISTANT_API_KEY', '')

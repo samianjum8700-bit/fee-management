@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.test import TestCase
+from django.utils import timezone
 from django_tenants.utils import schema_context
 
 from axis_saas.models import (
@@ -7,6 +10,7 @@ from axis_saas.models import (
     Student,
     StudentBiometricCredential,
     StudentCredential,
+    StudentAttendance,
 )
 
 
@@ -18,7 +22,7 @@ class StudentPortalTests(TestCase):
             admin_username='admin',
             admin_password='Admin@123',
             enabled_features={
-                'desktop': ['students'],
+                'desktop': ['students', 'attendance_management'],
                 'mobile': ['students'],
                 'staff_portal': [],
             },
@@ -159,3 +163,119 @@ class StudentPortalTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.redirect_chain[-1][0], '/portal/student/dashboard/')
         self.assertEqual(self.client.session.get('student_id'), self.student.id)
+
+    def test_student_attendance_page_shows_monthly_overview_and_details(self):
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        with schema_context(self.tenant.schema_name):
+            StudentAttendance.objects.create(
+                student=self.student,
+                school_class=self.student.school_class,
+                date=today,
+                status='present',
+                source='teacher',
+            )
+            StudentAttendance.objects.create(
+                student=self.student,
+                school_class=self.student.school_class,
+                date=today,
+                period_order=1,
+                status='absent',
+                source='teacher',
+            )
+            StudentAttendance.objects.create(
+                student=self.student,
+                school_class=self.student.school_class,
+                date=yesterday,
+                period_order=1,
+                status='late',
+                source='teacher',
+                remarks='Arrived after the bell',
+            )
+
+        credential = StudentCredential.objects.get(
+            student_id=self.student.id,
+            schema_name=self.tenant.schema_name,
+        )
+        self.client.post('/portal/student/login/', {
+            'username': credential.username,
+            'password': credential.visible_password,
+        })
+        response = self.client.get('/portal/student/attendance/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Attendance overview')
+        self.assertContains(response, 'Full-day attendance')
+        self.assertContains(response, 'Arrived after the bell')
+        self.assertEqual(response.context['attendance_present'], 1)
+        self.assertEqual(response.context['attendance_absent'], 0)
+        self.assertEqual(response.context['attendance_late'], 1)
+        self.assertEqual(response.context['attendance_rate'], 100)
+
+    def test_attendance_api_only_returns_authenticated_students_records(self):
+        today = timezone.localdate()
+        with schema_context(self.tenant.schema_name):
+            other_student = Student.objects.create(
+                name='Other Student',
+                father_name='Other Parent',
+                father_cnic='35202-7654321-8',
+                parent_mobile='03007654321',
+                grade='Grade 5',
+                section='A',
+                school_class=self.student.school_class,
+            )
+            StudentAttendance.objects.create(
+                student=self.student,
+                school_class=self.student.school_class,
+                date=today,
+                status='present',
+            )
+            StudentAttendance.objects.create(
+                student=other_student,
+                school_class=self.student.school_class,
+                date=today,
+                status='absent',
+            )
+        credential = StudentCredential.objects.get(
+            student_id=self.student.id,
+            schema_name=self.tenant.schema_name,
+        )
+        self.client.post('/portal/student/login/', {
+            'username': credential.username,
+            'password': credential.visible_password,
+        })
+
+        response = self.client.get(
+            '/portal/student/api/attendance/',
+            {'month': today.strftime('%Y-%m')},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['student']['id'], self.student.id)
+        self.assertEqual(response.json()['summary']['present'], 1)
+        self.assertEqual(len(response.json()['days']), 1)
+        self.assertEqual(len(response.json()['days'][0]['records']), 1)
+        self.assertEqual(response.json()['days'][0]['records'][0]['status'], 'present')
+
+    def test_attendance_routes_and_navigation_are_hidden_when_school_disables_attendance(self):
+        self.tenant.enabled_features = {
+            'desktop': ['students'],
+            'mobile': ['students'],
+            'staff_portal': [],
+        }
+        self.tenant.save(update_fields=['enabled_features'])
+        credential = StudentCredential.objects.get(
+            student_id=self.student.id,
+            schema_name=self.tenant.schema_name,
+        )
+        self.client.post('/portal/student/login/', {
+            'username': credential.username,
+            'password': credential.visible_password,
+        })
+
+        dashboard = self.client.get('/portal/student/dashboard/')
+
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertNotContains(dashboard, 'Attendance')
+        self.assertEqual(self.client.get('/portal/student/attendance/').status_code, 404)
+        self.assertEqual(self.client.get('/portal/student/api/attendance/').status_code, 404)

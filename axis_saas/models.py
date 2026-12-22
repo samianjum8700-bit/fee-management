@@ -37,6 +37,7 @@ SCHOOL_FEATURE_CHOICES = [
 
 STUDENT_PORTAL_FEATURE_CHOICES = [
     ('student_dashboard', 'Dashboard'),
+    ('student_attendance', 'Attendance'),
     ('student_profile', 'Profile'),
 ]
 
@@ -141,6 +142,16 @@ class SchoolClient(TenantMixin):
             self.is_feature_enabled('students', 'desktop')
             or self.is_feature_enabled('students', 'mobile')
         )
+
+    def is_student_attendance_enabled(self):
+        if not (
+            self.is_feature_enabled('attendance_management', 'desktop')
+            or self.is_feature_enabled('attendance_management', 'mobile')
+        ):
+            return False
+        if isinstance(self.enabled_features, dict) and 'student_portal' in self.enabled_features:
+            return 'student_attendance' in (self.enabled_features.get('student_portal') or [])
+        return True
 
     
 class SchoolDomain(DomainMixin):

@@ -1,0 +1,113 @@
+{% extends 'mobile/student/base.html' %}
+{% block title %}My Attendance{% endblock %}
+{% block extra_head %}
+<style>
+  .att-hero{padding:20px;border-radius:20px;color:#fff;background:linear-gradient(135deg,#2563eb,#0ea5e9);margin-bottom:14px}
+  .att-hero-kicker{font-size:.7rem;text-transform:uppercase;letter-spacing:.12em;opacity:.8;font-weight:800}
+  .att-hero h1{margin:5px 0;font-size:1.4rem}
+  .att-rate{font-size:2rem;font-weight:900;line-height:1.15}
+  .att-rate-track{height:8px;margin-top:12px;border-radius:10px;background:rgba(255,255,255,.25);overflow:hidden}
+  .att-rate-fill{height:100%;background:#fff;border-radius:10px}
+  .att-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:14px}
+  .att-stat{padding:13px;border-radius:15px;background:#fff;border:1px solid var(--border)}
+  .att-stat strong{display:block;font-size:1.28rem}
+  .att-stat span{font-size:.72rem;color:var(--muted);font-weight:800;text-transform:uppercase;letter-spacing:.05em}
+  .att-filter{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+  .att-filter a{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#eaf2ff;color:#1d4ed8;font-weight:900}
+  .att-filter input{min-width:0;flex:1;padding:10px;border:1px solid var(--border);border-radius:12px;background:#fff;color:var(--text);font:inherit;font-weight:700}
+  .att-day{margin-bottom:10px;overflow:hidden}
+  .att-day-summary{display:flex;align-items:center;gap:12px}
+  .att-date{width:45px;height:48px;border-radius:13px;background:#eaf2ff;color:#1d4ed8;display:grid;align-content:center;justify-items:center;flex:0 0 45px}
+  .att-date b{font-size:1.1rem;line-height:1}.att-date small{font-size:.56rem;font-weight:900;text-transform:uppercase}
+  .att-day-main{min-width:0;flex:1}
+  .att-day-title{font-weight:850}.att-day-meta{font-size:.74rem;color:var(--muted);margin-top:2px}
+  .att-day-rate{font-weight:900;color:var(--accent);font-size:.9rem}
+  .att-badges{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+  .att-badge{border-radius:99px;padding:3px 8px;font-size:.65rem;font-weight:850;background:#f1f5f9;color:#475569}
+  .att-badge.present{background:#dcfce7;color:#166534}.att-badge.absent{background:#fee2e2;color:#991b1b}
+  .att-badge.late{background:#fef3c7;color:#92400e}.att-badge.half_day{background:#ffedd5;color:#9a3412}
+  .att-badge.excused,.att-badge.holiday{background:#e0e7ff;color:#3730a3}
+  .att-details{border-top:1px solid var(--border);margin-top:12px;padding-top:10px}
+  .att-record{display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px 0;border-bottom:1px solid #edf2f7;font-size:.78rem}
+  .att-record:last-child{border-bottom:0}.att-record-meta{color:var(--muted);font-size:.7rem;margin-top:2px}
+  .att-empty{text-align:center;padding:26px 14px;color:var(--muted)}
+  @media(min-width:560px){.att-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+{% endblock %}
+{% block body %}
+<section class="att-hero">
+  <div class="att-hero-kicker">Attendance overview · {{ attendance_month_label }}</div>
+  <h1>{{ student.name }}</h1>
+  <div class="att-rate">{% if attendance_rate != None %}{{ attendance_rate }}%{% else %}No data{% endif %}</div>
+  <div>Attendance rate</div>
+  {% if attendance_rate != None %}<div class="att-rate-track"><div class="att-rate-fill" style="width:{{ attendance_rate }}%"></div></div>{% endif %}
+</section>
+
+<section class="att-stats" aria-label="Monthly attendance summary">
+  <div class="att-stat"><strong>{{ attendance_day_count }}</strong><span>Days marked</span></div>
+  <div class="att-stat"><strong>{{ attendance_present }}</strong><span>Present marks</span></div>
+  <div class="att-stat"><strong>{{ attendance_absent }}</strong><span>Absent marks</span></div>
+  <div class="att-stat"><strong>{{ attendance_late }}</strong><span>Late marks</span></div>
+  <div class="att-stat"><strong>{{ attendance_half_day }}</strong><span>Half days</span></div>
+  <div class="att-stat"><strong>{{ attendance_excused|add:attendance_holiday }}</strong><span>Excused / holidays</span></div>
+</section>
+
+<form class="att-filter" method="get" aria-label="Select attendance month">
+  <a href="?month={{ attendance_previous_month }}" aria-label="Previous month">&#8592;</a>
+  <input type="month" name="month" value="{{ attendance_month }}" onchange="this.form.submit()">
+  <a href="?month={{ attendance_next_month }}" aria-label="Next month">&#8594;</a>
+</form>
+
+<div style="display:flex;justify-content:space-between;align-items:center;margin:2px 2px 10px">
+  <h2 style="font-size:1rem;margin:0">Daily record</h2>
+  <span style="font-size:.7rem;color:var(--muted)">{{ attendance_mark_count }} counted marks</span>
+</div>
+
+{% for day in attendance_days %}
+<article class="card att-day">
+  <div class="att-day-summary">
+    <div class="att-date"><b>{{ day.date|date:"d" }}</b><small>{{ day.date|date:"M" }}</small></div>
+    <div class="att-day-main">
+      <div class="att-day-title">{{ day.weekday }}</div>
+      <div class="att-day-meta">
+        {% if day.full_day %}Full-day attendance{% else %}{{ day.period_records|length }} period marks{% endif %}
+        {% if day.records.0.school_class %} · {{ day.records.0.school_class }}{% endif %}
+      </div>
+    </div>
+    <div class="att-day-rate">{% if day.day_rate != None %}{{ day.day_rate }}%{% else %}—{% endif %}</div>
+  </div>
+  <div class="att-badges">
+    {% for mark in day.summary_records %}
+      <span class="att-badge {{ mark.status }}">{{ mark.get_status_display }}{% if mark.period_order %} · P{{ mark.period_order }}{% endif %}</span>
+    {% endfor %}
+  </div>
+  <details style="margin-top:10px">
+    <summary style="cursor:pointer;color:var(--accent);font-size:.76rem;font-weight:850">View full details ({{ day.records|length }})</summary>
+    <div class="att-details">
+      {% for mark in day.records %}
+      <div class="att-record">
+        <div>
+          <strong>{% if mark.period_order %}Period {{ mark.period_order }}{% else %}Full day{% endif %} · {{ mark.get_status_display }}</strong>
+          <div class="att-record-meta">
+            {% if mark.marked_by %}Marked by {{ mark.marked_by.full_name }}{% elif mark.teacher %}Marked by {{ mark.teacher.full_name }}{% else %}{{ mark.get_source_display }}{% endif %}
+            {% if mark.remarks %} · {{ mark.remarks }}{% endif %}
+          </div>
+        </div>
+        <span class="att-badge {{ mark.status }}">{{ mark.get_source_display }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+</article>
+{% empty %}
+<div class="card att-empty">
+  <div style="font-size:1.7rem;margin-bottom:6px">—</div>
+  <strong>No attendance records for {{ attendance_month_label }}</strong>
+  <p style="margin:6px 0 0;font-size:.82rem">Choose another month to view previous records.</p>
+</div>
+{% endfor %}
+
+<p style="font-size:.7rem;color:var(--muted);line-height:1.5;margin:12px 3px">
+  Attendance rate counts present, late, half-day (0.5) and absent marks. Excused and holiday marks are not included. When a full-day mark exists, it is used for the summary instead of period marks to avoid double-counting.
+</p>
+{% endblock %}
