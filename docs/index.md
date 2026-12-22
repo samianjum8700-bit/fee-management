@@ -18,9 +18,9 @@ Open this Help Center from your AXIS site at `/help/`. The shorter `/help` addre
 
     ---
 
-    Maintain student records, organize classes, assign subjects, and manage teachers.
+    Maintain student records, help students use their portal, organize classes, and manage teachers.
 
-    [:octicons-arrow-right-24: Student records](students.md) · [Classes and staff](classes-and-staff.md)
+    [:octicons-arrow-right-24: Student records](students.md) · [Student portal](student-portal.md) · [Classes and staff](classes-and-staff.md)
 
 -   :material-cash-multiple: **Fees and reports**
 
@@ -79,6 +79,7 @@ Open this Help Center from your AXIS site at `/help/`. The shorter `/help` addre
 | A school administrator setting AXIS up for the school | [Getting started](getting-started.md), then [School settings](school-settings.md) |
 | The person responsible for fee collection | [Fees and vouchers](fees.md), then [Reports](reports.md) |
 | A teacher marking a class register | [Attendance](attendance.md) and [Staff portal](staff-portal.md) |
+| A student or family checking student details or attendance | [Student portal](student-portal.md) |
 | A staff member requesting time off | [Leave management](leave.md) |
 | Managing classes, subjects, and teaching assignments | [Classes and staff](classes-and-staff.md), then [Timetable](timetable.md) |
 | Installing AXIS on a phone | [Mobile and installed apps](mobile-app.md) |

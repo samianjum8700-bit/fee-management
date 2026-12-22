@@ -10,13 +10,15 @@ All names below are Django model classes from `axis_saas.models`, unless marked 
 | `SchoolDomain` | Public host/domain registry (`DomainMixin`) | Inherited domain-to-tenant mapping. Path-based middleware currently chooses tenants by schema name rather than hostname. |
 | `StaffCredential` | Public staff login registry | Unique username, hashed password, staff ID + schema name, active/lockout/failure state, last login; max five failures locks for 15 minutes. Integer staff ID is not a cross-schema FK. |
 | `StaffBiometricCredential` (`biometric_models.py`) | Public WebAuthn credential registry | Staff ID + schema, unique credential ID, public key, sign counter, enabled state. Stores URL-safe base64 values and exposes byte-decoding properties. |
+| `StudentCredential` | Public student login registry | Unique username, password hash, administrator-visible generated/reset password, student ID + schema, active/lockout/failure state, last login. Five credential failures lock for 15 minutes; student ID is not a cross-schema FK. |
+| `StudentBiometricCredential` (`biometric_models.py`) | Public student WebAuthn credential registry | Student ID + schema, unique credential ID, public key, sign counter and enabled state. Stores URL-safe base64 values and exposes byte-decoding properties. |
 
 ## School, students, and fees
 
 | Model | Purpose | Important fields and relations |
 |---|---|---|
 | `WingCategory` | Optional campus/wing hierarchy | Self-parent FK, active flag, parent/name uniqueness. Classes/students may reference a category. |
-| `Student` | Student profile | Name/guardian CNIC/mobile, grade/section, admission/status/gender/DOB/address/photo/notes, unique roll number, custom fee, default extras, automation flag; optional `SchoolClass` and `WingCategory` FKs. Creation derives grade fee and allocates roll number. |
+| `Student` | Student profile | Name/guardian CNIC/mobile, grade/section, admission/status/gender/DOB/address/photo/notes, unique roll number, custom fee, default extras, automation flag, biometric-login requirement; optional `SchoolClass` and `WingCategory` FKs. Creation derives grade fee, allocates roll number, and provisions a public `StudentCredential`. |
 | `FeeStructure` | Grade fee defaults | Unique grade, monthly fee, updated timestamp. Saving updates `custom_fee` for all existing students in that grade (including explicit overrides); note this broad side effect when editing a structure. |
 | `FeeRecord` | Monthly student obligation | Student FK; month/year unique per student; amount, paid amount, due date and offset, late-fee rate/accrual, status, remarks, JSON extras. Properties calculate `remaining`, `total_amount`, `remaining_total`, `is_fully_paid`; save recalculates status. |
 | `PaymentTransaction` | Payment/receipt | Student FK, M2M fee records, amount/date/mode/type, unique generated receipt number, remarks/extras/creator. Modes: cash, bank transfer, cheque, online. |
@@ -100,6 +102,6 @@ The diagram omits secondary timetable, audit, permission, and tenant-registry ed
 
 ## Persistence and migration guidance
 
-Migrations `0001` through `0036` are in `axis_saas/migrations/`. The sequence includes tenant/schema repair, wing/class uniqueness, biometric credentials, academic timetable and schedule-label refactors, staff leave/suspensions, attendance production hardening, edit permissions, and multi-timetable assignments. Read the migration dependency and data migration before editing a model; migrations run in both shared and tenant contexts according to django-tenants.
+Migrations `0001` through `0041` are in `axis_saas/migrations/`. Migration `0041_student_portal.py` adds the student biometric-login switch, public credential registries, and a historical credential backfill. Its backfill intentionally reads only the pre-existing student `pk` and `name` columns because shared/public and tenant schema migrations may be applied in different stages. Read the migration dependency and data migration before editing a model; migrations run in both shared and tenant contexts according to django-tenants.
 
 `structure.sql` and `data.sql` are large checked-in SQL artifacts, not Django migration source. `staticfiles/` is collected output. Do not edit either to make routine model changes; use migrations and ORM code, then follow [Operations](operations.md).

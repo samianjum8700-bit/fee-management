@@ -1,6 +1,6 @@
 # AXIS API and Routes
 
-All paths below are registered by `axis_saas.public_urls` or `axis_saas.staff_urls`. `<schema_name>` is a tenant schema slug. Most tenant routes are wrapped with `portal_wrapper(login_required_for_schema(...))`; staff routes live under `/portal/staff/` and use staff session middleware/decorators. The endpoint code determines allowed methods, JSON shape, and validation. This repository does not declare an OpenAPI schema.
+All paths below are registered by `axis_saas.public_urls`, `axis_saas.staff_urls`, or `axis_saas.student_urls`. `<schema_name>` is a tenant schema slug. Most tenant routes are wrapped with `portal_wrapper(login_required_for_schema(...))`; staff and student routes use their own session middleware/decorators. The endpoint code determines allowed methods, JSON shape, and validation. This repository does not declare an OpenAPI schema.
 
 ## Public and utility routes
 
@@ -33,6 +33,8 @@ The file `axis_saas/urls.py` separately declares `/admin/` and `/voucher/html/<s
 | `/portal/<schema_name>/students/edit/<student_id>/` | `edit_student` | Edit student. |
 | `/portal/<schema_name>/students/<student_id>/` | `student_profile` | Student profile. |
 | `/portal/<schema_name>/students/mobile/<student_id>/` | `mobile_student_profile` | Mobile student profile. |
+| `/portal/<schema_name>/students/<student_id>/reset-password/` | `student_reset_password` | Admin reset of a student's portal password; invalidates the student's tracked session. |
+| `/portal/<schema_name>/students/<student_id>/toggle-biometric/` | `student_toggle_biometric` | Admin control for the student's biometric-login requirement. |
 | `/portal/<schema_name>/fee/collection/` | `fee_collection` | Fee collection page. |
 | `/portal/<schema_name>/fee/collection/<student_id>/` | `fee_collection` | Collection page preselected for student. |
 | `/portal/<schema_name>/fee/collection/mobile/` | `mobile_fee_collection` | Mobile collection page. |
@@ -183,6 +185,27 @@ All are tenant-admin wrapped. Owning modules are in parentheses.
 | `/portal/<schema_name>/api/attendance/class-teacher-permissions/bulk-save/` | `admin_attendance_class_teacher_permissions_bulk_save_api` | Bulk save permissions. |
 | `/portal/<schema_name>/api/attendance/daily-logs/` | `admin_attendance_daily_logs_api` | Per-class/date logs. |
 | `/portal/<schema_name>/api/attendance/recent-summary/` | `admin_attendance_recent_summary_api` | Recent attendance analytics. |
+
+## Student portal routes
+
+Student paths are prefixed `/portal/student/`. Tenant identity and student ID come from the validated student session, not URL parameters. Login/logout and biometric endpoints are intentionally reachable without an already-authenticated student session; protected pages require the matching session token and an active student. The biometric registration/status/disable endpoints require the authenticated student session, while prepare-login verifies username/password and complete-login consumes the pending WebAuthn challenge.
+
+| Path | Name | Purpose |
+|---|---|---|
+| `/portal/student/login/` | `student_login` | Student sign-in. |
+| `/portal/student/logout/` | `student_logout` | End student session and invalidate its token. |
+| `/portal/student/` | `student_dashboard_root` | Student dashboard. |
+| `/portal/student/dashboard/` | `student_dashboard` | Student dashboard and fee/attendance summary. |
+| `/portal/student/attendance/` | `student_attendance` | Month-based attendance overview and daily details. |
+| `/portal/student/api/attendance/?month=YYYY-MM` | `student_attendance_api` | JSON attendance for the signed-in student and requested month; defaults to the current month. |
+| `/portal/student/profile/` | `student_profile_portal` | Signed-in student's profile details. |
+| `/portal/student/biometric/setup/` | `student_biometric_setup` | Student passkey setup page. |
+| `/portal/student/biometric/status/` | `student_biometric_status` | Registered biometric status; requires student session. |
+| `/portal/student/biometric/registration-options/` | `student_biometric_registration_options` | WebAuthn registration challenge/options; requires student session. |
+| `/portal/student/biometric/register/` | `student_biometric_register` | Verify and save a passkey; requires student session and registration challenge. |
+| `/portal/student/biometric/disable/` | `student_biometric_disable` | Disable the signed-in student's registered passkeys and end the session. |
+| `/portal/student/biometric/prepare-login/` | `student_biometric_prepare_login` | Verify credentials and create a WebAuthn login challenge. |
+| `/portal/student/biometric/complete-login/` | `student_biometric_complete_login` | Verify the pending assertion and establish the student session. |
 
 ## Staff portal routes
 

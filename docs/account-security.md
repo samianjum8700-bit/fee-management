@@ -38,13 +38,23 @@ This guide is for school administrators and staff who suspect someone else has a
 !!! warning "Administrator password reset rules"
     The staff administrator reset form requires a password of at least 12 characters, an uppercase letter, a digit, and a symbol from `!@#$%^&*`. A reset signs the staff member out of all devices. The temporary biometric bypass should be turned back on after the trusted passkey is registered, if that is the school's policy.
 
+## Student account may be compromised
+
+1. Tell the school administrator using a known contact method. A student or family should not share the password or student record details in a public group.
+2. Ask the administrator to open the student's profile and reset the student-portal password. The reset requires at least 12 characters, an uppercase letter, a digit, and a symbol from `!@#$%^&*`; it invalidates the student's tracked portal sessions.
+3. If a device or passkey may be lost, ask the administrator to turn off the student's biometric-login requirement temporarily. The student can then sign in with the new password. To register a replacement passkey, coordinate with the administrator to re-enable the requirement before completing passkey setup.
+4. The student profile currently reports biometric status but does not show a self-service passkey-removal control. Tell the administrator if the old passkey must be invalidated, and test sign-in on the trusted device.
+5. Ask the administrator to verify the student's active status, profile details, and attendance/fee records for unexpected changes.
+
+An administrator can also suspend the student account through the school's student record workflow. Changing the student's status to non-active prevents portal sign-in.
+
 ## Biometric is enabled, but you are signing in on another device
 
-A passkey is normally available on the device where it was created. It may also sync when the same Apple, Google, or Microsoft account and passkey service are used on both devices.
+A passkey is normally available on the device where it was created. It may also sync when the same Apple, Google, or Microsoft account and passkey service are used on both devices. Staff and students use separate portals and separate registered credentials; follow the relevant portal instructions below.
 
 ### The new device has the same synced passkey
 
-1. Open the exact same secure HTTPS staff portal address. Passkeys are tied to the site's origin; a different hostname or non-secure URL will not work.
+1. Open the exact same secure HTTPS staff portal address (or student portal address). Passkeys are tied to the site's origin; a different hostname or non-secure URL will not work.
 2. Make sure the browser/device is signed in to the same passkey-sync account used when the passkey was registered.
 3. Enter the staff username and password.
 4. When the browser asks, choose the AXIS passkey and approve with the device screen lock, fingerprint, or face verification.
@@ -127,3 +137,4 @@ Start with your school's designated AXIS administrator. If the school-admin acco
 ## Related guides
 
 [Staff portal](staff-portal.md) · [School settings](school-settings.md) · [Classes and staff](classes-and-staff.md) · [Attendance](attendance.md) · [Fees and vouchers](fees.md)
+[Student portal](student-portal.md)

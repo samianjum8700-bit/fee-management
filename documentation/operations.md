@@ -136,9 +136,9 @@ Some commands overlap in purpose or represent historical repairs. Do not run a r
 
 ## Tests and regression coverage
 
-The checked-in tests focus heavily on attendance, dashboard aggregates, staff portal/PWA, leave, teacher assignment, timetable, offline student sync, and fee calculations. See full names in [Code Map](code-map.md). For multi-tenant changes, include a test that proves cross-schema isolation, not just a single-tenant happy path.
+The checked-in tests cover attendance, dashboard aggregates, staff portal/PWA, student portal authentication/biometrics/attendance, credential migration backfill, leave, teacher assignment, timetable, offline student sync, and fee calculations. Run `python manage.py test axis_saas.tests.test_student_portal axis_saas.tests.test_student_portal_migration` for the student-portal regression set; the migration test uses `SimpleTestCase`, while request/model tests require PostgreSQL and tenant-schema creation. See [Code Map](code-map.md). For multi-tenant changes, include a test that proves cross-schema isolation, not just a single-tenant happy path.
 
-No test suite was run while writing these docs. Run `python manage.py check` and focused tests after code changes in an environment with dependencies, PostgreSQL, and Redis configured.
+Run `python manage.py check` and focused tests after code changes in an environment with dependencies, PostgreSQL, and Redis configured. Documentation-only edits need no test run unless the Help Center build or link validation is changed.
 
 ## Troubleshooting
 
@@ -148,6 +148,8 @@ No test suite was run while writing these docs. Run `python manage.py check` and
 | Tenant login redirects repeatedly | Inspect session keys, `school_admin_schema` equality, public-schema session table, cookie settings, and tenant URL spelling. |
 | Staff portal redirects to login | Check staff session identity and cached `staff_session_token:<schema>:<id>`; verify Redis reachability, `StaffCredential` public record, active tenant staff row, and session schema. |
 | Staff device always redirected to biometric setup | Verify per-staff `biometric_login_enabled`, public `StaffBiometricCredential`, public URL/RP ID/origin and HTTPS requirements. |
+| Student portal redirects to login or biometric setup | Check session `student_id`/`student_schema_name`, cached `student_session_token:<schema>:<id>`, active tenant student, portal entitlement, `StudentCredential`, and whether the student's biometric requirement has a registered public `StudentBiometricCredential`. |
+| Student cannot open Attendance | Check the tenant's `attendance_management` entitlement and, when explicitly configured, `student_portal`'s `student_attendance` key; also inspect the month parameter and tenant-local attendance rows. |
 | Cache appears stale | Confirm Redis and schema-prefixed cache invalidation signals; identify direct `QuerySet.update()` calls, which bypass model save signals. |
 | Attendance rows are missing | Check tenant AttendancePolicy, holiday tables, command/lazy trigger, class/student active flags, date timezone, and unique full-day/period constraints. |
 | Timetable teacher grid has stale slots | Inspect DaySchedule changes, signal/on-commit reconciliation logs, assigned timetable day JSON, and `PeriodTeacherAssignment`; do not delete rows manually without checking historical intent. |

@@ -18,7 +18,7 @@ This folder is the developer handbook for the AXIS Django multi-tenant school ma
 
 - Django 4.2 application package: `axis_saas`.
 - PostgreSQL with `django-tenants`; tenant selection is path-based at `/portal/<schema_name>/`, not hostname-based.
-- School-admin portal, separate staff portal, Django admin, and progressive web app surfaces.
+- School-admin portal, separate staff and student portals, Django admin, and progressive web app surfaces.
 - Major domains: student records, fees and receipts, stock/sales, staff, classes/subjects, timetables, student/staff attendance, leave, notifications, vouchers, and reports.
 - UI is server-rendered Django templates with separate tenant, mobile, and staff template families; browser behavior is in static JavaScript and served service workers.
 

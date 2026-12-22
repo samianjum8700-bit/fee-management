@@ -26,14 +26,16 @@ Use this index to move from a behavior to its implementation owner. The route ca
 | `public_urls.py` | Active root URLconf: public, tenant-admin and staff routes/wrappers. |
 | `tenant_urls.py` | Small tenant URLconf subset; configured but not the active full route table under current path middleware. |
 | `staff_urls.py` | Staff portal page/API route tree included at `/portal/staff/`. |
+| `student_urls.py` | Student portal page/API route tree included at `/portal/student/`. |
+| `student_biometric_urls.py` | Student WebAuthn endpoints included below the student portal route tree. |
 | `urls.py` | Small alternate route file; not selected by `ROOT_URLCONF`. |
 | `models.py` | Tenant registry and primary school domain model definitions. |
-| `biometric_models.py` | Public staff WebAuthn credential model. |
+| `biometric_models.py` | Public staff and student WebAuthn credential models. |
 | `forms.py` | Student/staff/fee/class/subject forms and wing-aware selection logic. |
 | `admin.py` | Django admin registrations/actions. |
 | `apps.py` | App config; imports signals in `ready()`. |
 | `signals.py` | Schema provisioning/password sync, cache invalidation, timetable reconcile, leave-attendance sync. |
-| `context_processors.py` | Tenant fallback object and staff portal feature context. |
+| `context_processors.py` | Tenant fallback object and staff/student portal feature contexts. |
 | `session_backend.py` | Database-backed session store that forces session CRUD into public schema. |
 | `pwa_views.py` | Tenant-aware admin PWA manifest and root service worker response. |
 | `asgi.py`, `wsgi.py` | ASGI and WSGI deployment entry points. |
@@ -43,6 +45,7 @@ Use this index to move from a behavior to its implementation owner. The route ca
 | `models.py.bak4`, `models.py.bak_dup`, `public_urls.py.bak_labels` | Historical snapshots; not imported by active settings. |
 | `middleware/url_tenant_middleware.py` | Parses `/portal/<schema>/`, sets request tenant and database schema. |
 | `middleware/staff_tenant_middleware.py` | Staff public-path allowlist, session-token validation, staff tenant/schema selection, biometric setup gate. |
+| `middleware/student_tenant_middleware.py` | Student public-path allowlist, session-token validation, student tenant/schema selection, biometric setup gate. |
 | `middleware/__init__.py` | Middleware package marker. |
 
 ### View modules
@@ -68,6 +71,8 @@ Use this index to move from a behavior to its implementation owner. The route ca
 | `staff.py` | Admin staff CRUD, search, credentials, status/logout/biometric controls. |
 | `staff_extras.py` | Admin staff subject/class assignment APIs and quick stats. |
 | `staff_portal.py` | Staff authentication, feature gating, dashboard/profile/classes/notifications. |
+| `student_portal.py` | Student authentication, session/feature gates, dashboard, profile and monthly attendance view/API. |
+| `student_biometric.py` | Student WebAuthn registration and login API. |
 | `staff_portal_leave_management.py` | Staff leave application, policy, history, cancellation. |
 | `staff_portal_leave_managemetn.py` | Misspelled backward-compatibility import shim. |
 | `staff_biometric.py` | WebAuthn registration and login API. |
@@ -142,6 +147,11 @@ The migration package contains the following numbered files; read their dependen
 | `0034_class_teacher_attendance_permissions.py` | Class-teacher permissions and edit quota. |
 | `0035_rename_axis_saas_attaudit_ca_idx_axis_saas_a_changed_c271c5_idx_and_more.py` | Attendance audit index rename. |
 | `0036_class_timetable_assignment_multi.py` | Multiple timetable assignments per class. |
+| `0037_timetable_rooms_loads_publication.py` | Timetable rooms, capacity/load data, and publication records. |
+| `0038_timetable_teacher_availability.py` | Teacher availability constraints for timetable assignment. |
+| `0039_timetable_room_name_constraints.py` | Timetable room-name constraint changes. |
+| `0040_timetable_load_target_limits.py` | Timetable load-target limits. |
+| `0041_student_portal.py` | Student biometric-login switch, public credential registries, and historical student-credential backfill. |
 
 `migrations/__init__.py` is the package marker. Descriptions are signposts only; migration operations are authoritative.
 
@@ -174,6 +184,8 @@ Tests use Django's test framework. Existing modules:
 | `tests/test_staff_list.py`, `tests_staff_list.py` | Staff list behavior. |
 | `tests/test_staff_portal.py` | Staff portal authentication and views. |
 | `tests/test_staff_pwa.py` | Staff PWA manifest/service worker/offline behavior. |
+| `tests/test_student_portal.py` | Student credentials, login/session invalidation, admin controls, biometrics, attendance aggregation/API and feature gates. |
+| `tests/test_student_portal_migration.py` | Database-independent credential-backfill regression, including old-column selection and idempotency. |
 | `tests/test_student_bugfixes.py` | Student edge-case regressions. |
 | `tests/test_teachers_management.py` | Teacher/class/subject management. |
 | `tests/test_timetable.py`, `tests/test_timetable_api.py` | Timetable UI and API contracts. |
@@ -187,13 +199,14 @@ Templates use view contexts and named URL contracts. The following are the activ
 - `templates/mobile/`: `_voucher_card.html`, `base.html`, `class_management.html`, `collect_fee.html`, `dashboard.html`, `defaulters.html`, `fee_collection.html`, `fee_logs.html`, `fee_settings.html`, `fee_structure.html`, `more.html`, `notification_banner.html`, `notification_bell.html`, `product_detail.html`, `receipt.html`, `reports.html`, `sell_separately.html`, `settings.html`, `staff_form.html`, `staff_list.html`, `staff_profile.html`, `stock_management.html`, `student_form.html`, `student_list.html`, `student_profile.html`, `vouchers.html`, `wing_school_class_management.html`, `wing_school_settings.html`, `wing_school_student_form.html`.
 - `templates/staff/`: `403.html`, `attendance.html`, `attendance_mark.html`, `base.html`, `class_students.html`, `classes.html`, `dashboard.html`, `login.html`, `notifications.html`, `profile.html`, `student_profile.html`.
 - `templates/mobile/staff/`: `403.html`, `attendence.html`, `base.html`, `biometric_setup.html`, `classes.html`, `dashboard.html`, `leave_management.html`, `login.html`, `more.html`, `notifications.html`, `profile.html`, `student_profile.html`.
+- `templates/mobile/student/`: `attendance.html`, `base.html`, `biometric_setup.html`, `dashboard.html`, `login.html`, `profile.html`.
 - `templates/admin/`: `password_reset_action.html`.
 
 Tracked tenant template backups: `templates/tenant/base.html.backup_final`, `base.html.backup_final2`, `base.html.backup_professional`, `base.html.bak`, `base.html.bak_final`, `base.html.bak_final_ui`, `base.html.bak_scroll`, `base.html.bak_ui`, `reports.html.bak_reports`, `timetable_management.html.bak`, `timetable_management.html.bak2`, `timetable_management.html.bak3`, `timetable_management.html.bak_dupmsg`, `timetable_management.html.bak_final`, `timetable_management.html.bak_labels`, `timetable_management.html.bak_v2`. Django template loaders target the active `.html` names, not these backup suffixes.
 
 ## Static files and scripts
 
-- Root `static/`: `icons/icon-192x192.png`, `icons/icon-512x512.png`, `js/school_client_features.js`, `js/staff_biometric.js`, `pwa/icon-192x192.png`, `pwa/icon-512x512.png`, `pwa/staff-icon-180.png`, `pwa/staff-icon-192.png`, `pwa/staff-icon-192.svg`, `pwa/staff-icon-512.png`, `pwa/staff-icon-512.svg`, `sw.js`. `static/sw.js` is checked-in admin/root service-worker source served dynamically by `pwa_views.py`; review both before changing behavior.
+- Root `static/`: `icons/icon-192x192.png`, `icons/icon-512x512.png`, `js/school_client_features.js`, `js/staff_biometric.js`, `js/student_biometric.js`, `pwa/icon-192x192.png`, `pwa/icon-512x512.png`, `pwa/staff-icon-180.png`, `pwa/staff-icon-192.png`, `pwa/staff-icon-192.svg`, `pwa/staff-icon-512.png`, `pwa/staff-icon-512.svg`, `sw.js`. `static/sw.js` is checked-in admin/root service-worker source served dynamically by `pwa_views.py`; review both before changing behavior.
 - `axis_saas/static/`: `js/offline_student.js`, `pwa/icon-192x192.png`, `pwa/icon-512x512.png`.
 - `scripts/`: `attendance_auto_present.sh` (scheduled attendance command), `install_attendance_cron.sh` (cron dry-run/install helper), `run_attendance_tests.sh` (focused attendance test runner).
 

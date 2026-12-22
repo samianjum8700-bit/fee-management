@@ -9,7 +9,10 @@ This page records behavior visible in the source and points to the owner modules
 - **Tenant provisioning:** The container does not create a default tenant unless `BOOTSTRAP_DEFAULT_TENANT=true` and explicit tenant credentials are provided. Keep bootstrap credentials in the deployment secret store and disable the option after initial provisioning.
 - **Debug / host settings:** When `DEBUG` is disabled, configure a strong `SECRET_KEY` and explicit `ALLOWED_HOSTS`; missing values fail application startup. `ENVIRONMENT=production` also marks session and CSRF cookies secure. Configure correct CSRF origins and TLS proxy headers.
 - **Staff sessions:** Staff route protection depends on session fields plus a Redis token. Treat Redis availability as authentication-sensitive. Ensure login, logout, forced logout, and admin status changes preserve token invalidation.
+- **Student sessions:** Student route protection depends on session fields plus `student_session_token:<schema>:<student_id>`. Keep the session student ID and schema bound together; logout, password reset, tenant suspension, and token mismatch must block protected pages. A successful password check alone must not bypass a required registered passkey.
 - **Credential data:** Staff credentials may carry `visible_password` for account provisioning/display. Avoid adding logs, broad serialization, or client caching that could expose it. Public-schema identity rows are cross-tenant sensitive.
+- **Student credential data:** `StudentCredential.password` is a Django hash, but `visible_password` is retained for the admin profile's provisioning/reset workflow. Treat this display field, username, student ID, schema name, and biometric registry as sensitive; never include them in student-facing API responses, logs, or shared caches.
+- **Student login throttling:** The student credential locks for 15 minutes after five failed password checks. The login form also applies a per-IP temporary block after repeated failures; preserve both controls when changing either password or WebAuthn login flows.
 - **WebAuthn:** RP ID and origin must match the browser-visible HTTPS origin. Test passkey registration/login with the production hostname and reverse proxy configuration.
 - **CSRF:** Browser POST routes should remain CSRF protected. Decorators need `functools.wraps` so Django sees underlying view attributes. Do not blanket-exempt API views.
 - **PWA caches:** Staff service worker must not cache authenticated portal/API responses. Main PWA worker explicitly excludes staff URLs and student mutation paths. Test logout/login with two staff accounts on one device after worker changes.
@@ -24,6 +27,7 @@ This page records behavior visible in the source and points to the owner modules
 4. Exercise public-schema lookups and cleanup paths explicitly.
 5. Confirm cache keys include tenant schema where data is tenant-scoped.
 6. Test public, tenant-admin, staff and Django admin surfaces separately.
+7. Test student ID/schema binding, other-student attendance isolation, student token revocation, and biometric unknown-credential rejection.
 
 ## Frequent operational failure modes
 
@@ -38,6 +42,10 @@ Check the custom session backend persists Django sessions in `public`, that cook
 ### Staff portal loops to login or setup
 
 Check Redis token `staff_session_token:<schema>:<staff_id>`, session `staff_session_token`, `staff_id`, `staff_schema_name`, and cached logout state. Then check active staff record and biometric credential/feature switch. Login, manifest, service worker, offline and biometric endpoints are explicitly allowlisted by the staff middleware; other pages require a staff identity.
+
+### Student portal loops to login or setup
+
+Check session `student_id`, `student_schema_name`, and `student_session_token`, plus cache token `student_session_token:<schema>:<student_id>`. Confirm the tenant still enables the student portal and the tenant student is active. If setup repeats, compare `Student.biometric_login_enabled` with enabled `StudentBiometricCredential` rows in public schema. Student Attendance additionally needs the school's attendance entitlement and any explicitly configured `student_attendance` portal feature.
 
 ### Database migrations appear successful but tenant tables are absent
 

@@ -2,14 +2,15 @@
 
 ## Overview
 
-AXIS works in a browser on desktop, tablet, and phone. The school administrator portal and staff portal are separate web apps and have separate install controls. Installing an app adds a shortcut and an app-like window; it does not create a new account or remove the need to sign in.
+AXIS works in a browser on desktop, tablet, and phone. School administrators, staff, and students use separate sign-in experiences; installing a supported web app adds a shortcut and an app-like window, not a new account or an authentication bypass.
 
 ## Open AXIS on a phone
 
 1. Use the school-specific administrator link for school records, fees, reports, and setup.
 2. Use the staff portal link for your individual teacher/staff account.
-3. Open the link in a current browser and sign in.
-4. Use the bottom menu. The school portal offers **Home**, **Students**, **Collect**, **Stock**, and **More** when available. The staff portal offers **Home**, **Attendance**, and **More**.
+3. Use the student portal link for the student's own account.
+4. Open the correct link in a current browser and sign in.
+5. Use the bottom menu. The school portal offers **Home**, **Students**, **Collect**, **Stock**, and **More** when available. The staff portal offers **Home**, **Attendance**, and **More**. The student portal offers **Dashboard**, **Attendance**, and **Profile** when enabled.
 5. Use the **More** page for tools that do not fit in the bottom navigation.
 
 ## Install the school portal
@@ -71,7 +72,7 @@ Open the Help Center online once after installing so the worker can cache the ge
 The offline cache includes the generated Help Center pages and local assets. It does not include AXIS school records, sign-in pages, payment actions, or staff data.
 
 !!! warning "Keep the two portals separate"
-    The school administrator app and AXIS Staff are different sign-in experiences. Do not share an administrator account with staff. Sign out of a shared device after use.
+    School administrator, staff, and student accounts are separate. Do not share one person's credentials with another role. Sign out of a shared device after use.
 
 ## What works offline
 
@@ -101,8 +102,8 @@ No. AXIS uses your browser's web-app installation or home-screen shortcut featur
 ### Why does the browser say the app cannot be installed?
 Installation depends on a supported browser, a secure HTTPS website, and the site's app metadata/assets. Try the manual browser menu option or contact the AXIS provider.
 
-### Can I use the administrator app for teacher work?
-The administrator and staff portals have separate accounts and navigation. Use the portal assigned to your role.
+### Can I use the administrator app for student or teacher work?
+Administrator, staff, and student portals have separate accounts and navigation. Use the portal assigned to your role.
 
 ### Can I read Help Center guides without internet?
 Yes, after opening `/help/` online so the manual pages and assets are cached. Reconnect and open the Help Center online to receive updated manuals.

@@ -22,7 +22,7 @@ There is no school self-sign-up screen in the portal. Your school data is separa
 1. Open **Settings** and add the official school name and logo. For a campus/wing school, create the main campuses and any sub-wings first.
 2. Open **Classes & Subjects** or **Classes Management** and add the school's classes. Add subjects and class/subject assignments where needed.
 3. Open **Staff Management** and create staff accounts. Give each person their own credentials and tell them to sign in through the staff portal.
-4. Add students and assign each student to the correct class. For wing schools, select the correct campus/wing as well.
+4. Add students and assign each student to the correct class. For wing schools, select the correct campus/wing as well. Check each profile for its generated student-portal credentials and share them privately with the student/family.
 5. Set up monthly fees and due-date rules before generating the first month's fee records.
 6. Configure the academic calendar, weekly holidays, annual holidays, and vacations before asking teachers to mark attendance or building timetables.
 7. Assign timetable patterns to classes and teachers, then check the resulting class schedules.
@@ -62,6 +62,7 @@ On a phone, the same work is shown in a single column with a fixed bottom menu. 
 ## Common situations
 
 - **A teacher cannot sign in:** Ask the school administrator to verify that the teacher's account is active, the username/password are correct, and the staff portal is enabled. See [Staff portal](staff-portal.md).
+- **A student cannot sign in or see attendance:** Check the student's active status and credentials on their profile. Attendance also requires the school attendance feature. See [Student portal](student-portal.md).
 - **A menu is missing:** The school may not have that feature enabled. Ask the school administrator or the AXIS provider; do not try random portal addresses.
 - **You need to manage two schools:** Use the separate link and account for each school. AXIS keeps their records separate.
 - **The school changed its name or logo:** Update it from [School settings](school-settings.md).
@@ -91,4 +92,4 @@ Some pages may show previously opened content, and student entries can be queued
 
 ## Related guides
 
-[School settings](school-settings.md) · [Students](students.md) · [Fees and vouchers](fees.md) · [Staff portal](staff-portal.md)
+[School settings](school-settings.md) · [Students](students.md) · [Student portal](student-portal.md) · [Fees and vouchers](fees.md) · [Staff portal](staff-portal.md)

@@ -26,7 +26,11 @@ Student example   assigned     Grade 4 - A           Active
 4. Complete the admission date, status, and any optional details such as gender, date of birth, address, or notes.
 5. Review **Custom Fee**. Leave the normal class fee in place unless this student has an approved exception.
 6. Choose **Save Student**. AXIS assigns a roll number and confirms the new record.
-7. Open the profile and verify the class, section, guardian contact, and fee before moving on.
+7. Open the profile and verify the class, section, guardian contact, and fee before moving on. The student also receives a generated student-portal username and password; the administrator can view these under **Student Portal Access** on the profile.
+8. Share the student portal URL and credentials privately with the student or family. Ask them to sign in at `/portal/student/login/` and complete passkey setup if AXIS requests it.
+
+!!! warning "Generated password is sensitive"
+    AXIS generates a strong random password for a new student and stores its hash for sign-in. The school profile also retains a display copy so an administrator can provide or reset the student's credentials. Share it only with the student/family through a private channel.
 
 !!! note "Class placement controls the displayed grade"
     When a class is selected, AXIS derives the student's grade and section from that class. In wing schools, the campus/wing is included in the displayed class label.
@@ -61,6 +65,7 @@ Student status options include **Active**, **Suspended**, and **Graduated**. Use
 - **A student moves to another section:** Edit the student, choose the new class, save, and verify the displayed grade/section.
 - **A student receives a fee concession:** Set the approved student-specific custom fee and check the next generated fee record.
 - **A student has left the school:** Change the student's status to the appropriate non-active option instead of trying to delete the record.
+- **A student needs portal access:** Open the student profile to check the generated username/password, reset the password if needed, or change the biometric-login requirement. See [Student portal](student-portal.md).
 - **A wing-school class is missing:** Confirm the campus/wing exists in [School settings](school-settings.md), then verify the class is active in [Classes and staff](classes-and-staff.md).
 
 ## FAQ
@@ -89,4 +94,4 @@ The form only offers active classes. For a wing school, select the matching camp
 
 ## Related guides
 
-[School settings](school-settings.md) · [Fees and vouchers](fees.md) · [Classes and staff](classes-and-staff.md) · [Reports](reports.md)
+[School settings](school-settings.md) · [Fees and vouchers](fees.md) · [Classes and staff](classes-and-staff.md) · [Reports](reports.md) · [Student portal](student-portal.md)

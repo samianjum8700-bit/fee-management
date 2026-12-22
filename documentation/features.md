@@ -1,6 +1,6 @@
 # AXIS Features
 
-This is the functional map of the school-admin and staff-facing product surfaces visible in the current code. Endpoint paths and names are listed in [API and Routes](api.md); the underlying records are in [Data Model](data-model.md).
+This is the functional map of the school-admin, staff, and student-facing product surfaces visible in the current code. Endpoint paths and names are listed in [API and Routes](api.md); the underlying records are in [Data Model](data-model.md).
 
 ## Tenant configuration and feature flags
 
@@ -9,6 +9,8 @@ This is the functional map of the school-admin and staff-facing product surfaces
 `class_management`, `classes_management`, `dashboard`, `students`, `fee_collection`, `defaulters`, `reports`, `stock_management`, `fee_structure`, `fee_settings`, `family_payment`, `staff_management`, `timetable_management`, `leave_management`, `attendance_management`.
 
 Staff portal keys: `staff_dashboard`, `staff_classes`, `staff_attendance`, `staff_profile`, `staff_notifications`, `staff_more`, `staff_leave_management`. Channel names include `desktop`, `mobile`, and `staff_portal`. The context processor computes staff portal feature visibility for templates. Feature hiding/visibility is not a substitute for server-side authorization: routes still require their configured session wrapper, and every new feature should enforce access at the view/API boundary.
+
+Student portal keys: `student_dashboard`, `student_attendance`, and `student_profile`, configured under the `student_portal` channel when that channel is explicitly set. Legacy tenant configurations with `students` enabled on desktop or mobile continue to enable the portal. Student attendance additionally requires `attendance_management`; when explicit student portal keys are configured, `student_attendance` must also be selected.
 
 ## School administration
 
@@ -21,6 +23,8 @@ The dashboard aggregates school-facing activity and includes attendance/staff da
 School admins can list, add, edit, and view students, with desktop/mobile templates and profiles. Student data includes contact/guardian identifiers, grade and section, class and optional wing/campus, status, photos, notes, custom fee, default extra charges, and an automation toggle. Student save logic derives grade/section from the selected class, fills a grade-based default custom fee on creation only, and allocates a unique roll number with transaction/unique-conflict retries.
 
 Mobile/offline student creation is supported by `offline_student.js` and `sync_offline_student_api`. Review that API and the offline client together when changing identifiers, duplicate detection, or validation; the cache worker deliberately avoids caching student-list/create/edit routes.
+
+Creating a student in a tenant schema also provisions a public-schema `StudentCredential` with a generated username and strong random password. The password hash is used for authentication; a display copy is retained for the school administrator's student profile. Admins can reset the password and toggle the student's biometric-login requirement from that profile.
 
 ### Fees, collection, receipts, and vouchers
 
@@ -69,6 +73,14 @@ The staff portal is independent from the school-admin session. Staff members acc
 WebAuthn supports credential status, registration options, credential registration/disable, and challenge preparation/completion. Registration identity is bound to a staff ID and tenant schema in the public registry. The administrator can switch biometric login off per staff profile. RP ID and origin are derived from `PUBLIC_URL`/`APP_URL`/`SITE_URL`, or can be explicitly set.
 
 The staff portal has its own installable PWA manifest, service worker, icons, and cached offline fallback. It intentionally does not cache authenticated pages or API responses. The main/admin PWA has a separate service worker and tenant-aware manifest.
+
+### Student portal and biometric sign-in
+
+The student portal is mounted at `/portal/student/` with login, dashboard, attendance, profile, and WebAuthn endpoints. Its separate `StudentCredential` registry authenticates to the matching `(schema_name, student_id)` tenant record. Student sessions carry a rotating cache token; protected URLs are rejected after logout, password reset, tenant suspension, or token mismatch. The middleware sends students who have biometric login enabled but no registered passkey to biometric setup.
+
+Students see their own profile, fee summary, and attendance only. Attendance page/API results are filtered by the authenticated student and selected month. Monthly analytics use one full-day record per date when present; otherwise period marks contribute separately. Excused and holiday statuses do not enter the attendance-rate denominator; half-day contributes half credit. Student-facing navigation and attendance routes both respect tenant entitlements.
+
+Student WebAuthn registration and authentication share the staff portal's deployment requirements (matching RP ID/origin and HTTPS in production), but use a separate public `StudentBiometricCredential` registry and student session state. The school-admin profile controls whether passkeys are required. Session-scoped endpoints support status, registration, and disabling credentials; the current student profile UI displays status but does not expose a passkey-removal control.
 
 ### Staff leave and suspension controls
 
